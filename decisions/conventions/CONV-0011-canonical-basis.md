@@ -8,20 +8,21 @@ supersedes:
 
 ## Statement
 
-Where a basis inside a level (CONV-0008) is shown, e.g. the eigenvectors
-printed by `summary`, it is this one. Numbers the package returns stay basis
+Where a basis inside a level (CONV-0015) is shown, e.g. the states of a
+printed level scheme, it is this one. Numbers the package returns stay basis
 invariant.
 
 1. Diagonalise J_z, in the frame of the J operators (CONV-0004), inside the
    level, and order its eigenstates by `<J_z>`, ascending. Where J_z is
    itself degenerate inside the level (e.g. a doublet with `<J_z> = 0` for
    both states), diagonalise J_x inside that subspace, then J_y.
-2. Kramers ion (half-integer J) in zero field: every level is made of
+2. Kramers ion (half-integer J) with a Hamiltonian even under time
+   reversal (zero field, no odd-rank parameters): every level is made of
    Kramers pairs. For each eigenstate |μ> with `<J_z> < 0`, fix its phase so
    that its largest component is real and positive; its partner is `Θ|μ>`,
    with time reversal `Θ|m> = (−1)^(J−m) |−m>` followed by complex
    conjugation, and has `<J_z> > 0`.
-3. Every other case (integer J, or a field): each eigenstate gets its own
+3. Every other case (integer J, a field, or odd-rank parameters): each eigenstate gets its own
    phase, largest component real and positive. This includes the degenerate
    levels of integer-J ions, which the site symmetry makes degenerate
    (non-Kramers doublets, triplets in a cubic field): their states are not
@@ -46,7 +47,7 @@ ground doublet has `<−|J_x|+> = −0.602` and `<−|J_y|+> = +0.602 i` with
 Taking the partner from time reversal fixes the relative phase physically,
 and the pair then transforms like a spin ½.
 
-Two different, equally valid outputs of `eigh` for that doublet gave
+Two different, equally valid outputs of the eigensolver for that doublet gave
 identical canonical states (scratch run, 2026-11-21).
 
 Integer-J ions have degenerate levels only where the site symmetry makes
@@ -57,7 +58,7 @@ doublets and triplets. A Kramers doublet survives any CEF: Ce³⁺ with the same
 `<J_z> < 0` onto the one with `<J_z> > 0` (overlap 1.0), and J_x and J_y have
 no matrix elements: they are Ising doublets (scratch run, 2026-11-21).
 Pairing them is possible, but whether a level is a symmetry-enforced
-degeneracy rests on the tolerance of CONV-0008. The irreducible
+degeneracy rests on the tolerance of CONV-0015. The irreducible
 representations settle it exactly: the dimension of the irrep, not two
 energies within a tolerance, makes a level degenerate, and the partner
 functions of the irrep, with a standard phase convention, give the basis.
@@ -65,7 +66,7 @@ Pairing integer-J levels is therefore left to that basis.
 
 ## Consequences
 
-- `summary` prints the canonical basis, with levels grouped by CONV-0008.
+- A printed level scheme shows the canonical basis, with levels by CONV-0015.
 - The basis depends on the frame of the J operators (CONV-0004). The basis
   from the irreducible representations of the site group (`ROADMAP.md`,
   Symmetry) supersedes this CONV when it comes.

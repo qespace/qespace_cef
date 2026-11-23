@@ -9,12 +9,12 @@ supersedes:
 ## Statement
 
 The **scattering function** of one ion, with eigenstates |i>, |f>, energies
-`E_i`, `E_f` (CONV-0010) and populations `p_i`:
+`E_i`, `E_f` (CONV-0014) and populations `p_i`:
 
     S^{αβ}(ħω) = Σ_{i,f} p_i <i|J_α|f><f|J_β|i> δ(ħω − (E_f − E_i))
 
-It holds no neutron factor and is returned as excitations with scattering
-weights (CONV-0012), elastic ones included; `E_f − E_i` > 0 is neutron
+It holds no neutron factor and is given as excitations with scattering
+weights (CONV-0014), elastic ones included; `E_f − E_i` > 0 is neutron
 energy loss.
 
 The **cross section** per ion is built from it:
@@ -22,12 +22,11 @@ The **cross section** per ion is built from it:
     d²σ/dΩdE = (γr₀)² (k_f/k_i) [½ g_J F(Q)]² e^{−Q²⟨u²⟩/3}
                Σ_{αβ} (δ_αβ − Q̂_α Q̂_β) S^{αβ}(ħω)
 
-with the dipole form factor `F(Q)`, `k_f/k_i = √(1 − ħω/E_i)` and the
-mean-square displacement `⟨u²⟩` in Å² (`u2`). A powder averages the
+with the dipole form factor `F(Q)`, `k_f/k_i = √(1 − ħω/E_inc)` with `E_inc`
+the incident neutron energy, and the mean-square displacement `⟨u²⟩` in Å². A powder averages the
 projector to `(2/3) δ_αβ`. Q is in the local frame of CONV-0004. It is
-returned as excitations with cross-section weights (CONV-0012), in barn sr⁻¹ per ion
-(the cross section itself is in barn sr⁻¹ meV⁻¹ per ion). γ and r₀ come from CODATA 2022
-in `constants.py`.
+given as excitations with cross-section weights (CONV-0014), in barn sr⁻¹ per ion
+(the cross section itself is in barn sr⁻¹ meV⁻¹ per ion). γ and r₀ come from CODATA 2022.
 
 ## Rationale
 
@@ -50,7 +49,7 @@ dynamic parts of Jensen and Mackintosh (4.2.3a–c) together.
 
 ## Consequences
 
-- `scattering_function` and `cross_section` replace `spectral_weight`.
+- The scattering function and the cross section are computed separately.
 - Tests: detailed balance, `S^{αβ}(−ħω) = e^{−ħω/k_BT} S^{βα}(ħω)`; the sum
   rule `Σ_{i,f} p_i Σ_α |<i|J_α|f>|² = J(J+1)`; the powder average equals
   the projector averaged over Q directions; the full projector against the

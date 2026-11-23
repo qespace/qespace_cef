@@ -14,7 +14,7 @@
   change with `B00`, and the results stay finite at low T, where Z may
   overflow (H2, H3). Ce³⁺ (B20=0.5, B40=0.01, B44=0.1 meV) at 10 K:
   S = 1.2927, C = 0.1702 k_B, were 4.85 and 0.00126.
-- `gtensor` raises `ValueError` unless the ground level has exactly two
+- **Breaking:** `gtensor` raises `ValueError` unless the ground level has exactly two
   states; it accepted any level of two or more and used states 0 and 1,
   and its guard was an `assert` (H4).
 - `CEFion.summary` pairs Kramers partners by time reversal only for a
@@ -25,7 +25,7 @@
 - **Breaking:** the level tolerance is `rtol · max(max E − min E,
   E_floor)` (CONV-0015, supersedes CONV-0008), so a shift of all
   energies (`B00`) no longer changes the grouping (M5).
-- Public inputs are validated with `ValueError`: a field of three finite
+- **Breaking:** public inputs are validated with `ValueError`: a field of three finite
   components, parameter names starting with `B` (`O20` was a second
   spelling of `B20`), finite energies in the level grouping, J a
   non-negative multiple of ½ in the J matrices, a finite crystal Q,

@@ -84,8 +84,8 @@ names its ID (CLAUDE.md 6.6).
 | CONV-0005 basis | accepted | – (the J matrices are the root: order `\|J>, ..., \|−J>`, Condon–Shortley phases; everything else follows) | A5 |
 | CONV-0006 Zeeman term | accepted | – (the electron's sign, μ = −gJ μB J, ℋ_Z = −μ·B) | P21 |
 | CONV-0007 cross sections | accepted | – | P13 |
-| CONV-0008 degenerate levels | accepted; to be superseded by the draft CONV-0015 (the spread of the energies as the scale) | – | P4, review M5 |
-| CONV-0011 canonical basis | accepted | – (J_z inside the level, J_x then J_y, Kramers partners by time reversal; integer-J levels unpaired until the irreps replace it) | the eigenvectors `summary` prints |
+| CONV-0015 degenerate levels (supersedes CONV-0008) | accepted | – (the tolerance `rtol · max(max E − min E, E_floor)`) | P4 |
+| CONV-0011 canonical basis | accepted | – (J_z inside the level, J_x then J_y, Kramers partners by time reversal for a time-even Hamiltonian; integer-J levels unpaired until the irreps replace it) | the eigenvectors `summary` prints |
 | CONV-0013 susceptibility (supersedes CONV-0009) | accepted | – | P21 (the finite-difference test with the moment of CONV-0006) |
 | CONV-0014 energies and excitations (supersedes CONV-0010, CONV-0012) | accepted | – | A16 |
 | CONV-0002 vectors and matrices | accepted | – (vectors as columns, `U_mn = <m\|n>`) | – |
