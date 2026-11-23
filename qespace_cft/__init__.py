@@ -7,7 +7,9 @@ package imports nothing from ``qespace_cef``.
 
 from importlib.metadata import version as _version
 
-__all__: list[str] = []
+from . import config, constants
+
+__all__ = ["config", "constants"]
 
 # The version is set in pyproject.toml only; the distribution is still qespace_cef.
 __version__ = _version("qespace_cef")
