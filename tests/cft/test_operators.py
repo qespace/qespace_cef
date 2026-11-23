@@ -1,4 +1,4 @@
-"""Tests of ``qespace_cft.operators``: the J matrices (CONV-0005).
+"""Tests of ``qespace_cft.operators``: the J matrices (CONV-0005) and the Stevens operators (CONV-0001).
 
 The expected values come from the formulas of CONV-0005 written here. v1
 (``qespace_cef.cefmatrices``) is imported only to compare: v2's matrices
@@ -9,9 +9,10 @@ import math
 
 import numpy as np
 import pytest
+from reference import mcphase
 
 import qespace_cef.cefmatrices as v1
-from qespace_cft.operators import J_m, J_p, J_x, J_y, J_z
+from qespace_cft.operators import J_m, J_p, J_x, J_y, J_z, stevens_operator
 
 # Total angular momenta J = 1/2 ... 8, covering the rare-earth ions.
 J_VALUES = [float(J) for J in np.arange(1, 17) / 2]
@@ -91,3 +92,62 @@ def test_j_matrices_reject_j_not_a_multiple_of_one_half(func, J):
     """J must be a non-negative multiple of 1/2."""
     with pytest.raises(ValueError):
         func(J)
+
+
+# --- Stevens operators (CONV-0001) ----------------------------------------
+
+# Every (l, m) with l = 0 ... 6 and m = -l ... l.
+ALL_LM = [(l, m) for l in range(7) for m in range(-l, l + 1)]  # noqa: E741
+
+
+def _v1_name(l, m):  # noqa: E741
+    """v1's label of O_lm: '4m3' for (4, -3)."""
+    return f"{l}{m}" if m >= 0 else f"{l}m{-m}"
+
+
+@pytest.mark.parametrize("J", J_VALUES)
+def test_conv_0001_operators(J):
+    """CONV-0001: every even-rank O_lm equals the McPhase definition, signs included.
+
+    The reference (tests/reference/mcphase.py) is built from the formulas and
+    the polynomials copied into CONV-0001, for l = 2, 4, 6 and m = -l ... l.
+    """
+    mismatches = [
+        lm for lm in mcphase.LM if not _close(stevens_operator(J, *lm), mcphase.stevens(J, *lm))
+    ]
+    assert mismatches == []
+
+
+@pytest.mark.parametrize("J", J_VALUES)
+def test_stevens_operators_equal_v1(J):
+    """Every implemented operator equals v1's StevensBase bit for bit, dtype included (ADR-0005)."""
+    ops = v1.StevensBase(J)
+    different = []
+    for l, m in ALL_LM:  # noqa: E741
+        a, b = stevens_operator(J, l, m), ops[_v1_name(l, m)]
+        if not (a.dtype == b.dtype and np.array_equal(a, b)):
+            different.append((l, m))
+    assert different == []
+
+
+@pytest.mark.parametrize("J", J_VALUES)
+def test_stevens_operators_hermitian(J):
+    """Every O_lm is Hermitian, real for m >= 0 and purely imaginary for m < 0."""
+    for l, m in ALL_LM:  # noqa: E741
+        op = stevens_operator(J, l, m)
+        assert np.allclose(op, op.conj().T, atol=1e-12 * max(np.abs(op).max(), 1.0))
+        if m < 0:
+            assert np.allclose(op.real, 0)
+        else:
+            assert np.allclose(np.imag(op), 0)
+
+
+@pytest.mark.parametrize(("l", "m"), [(7, 0), (2, 3), (2, -3), (-1, 0), (6, 7)])  # noqa: E741
+def test_stevens_operator_rejects_what_it_does_not_implement(l, m):  # noqa: E741
+    with pytest.raises(ValueError):
+        stevens_operator(2.5, l, m)
+
+
+def test_stevens_operator_rejects_bad_j():
+    with pytest.raises(ValueError):
+        stevens_operator(0.75, 2, 0)
