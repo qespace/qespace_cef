@@ -6,67 +6,70 @@ The step being worked on now, in the form of CLAUDE.md 2.3. It borrows from
 tracking, not a rule (ADR-0004). Ideas for later are in
 [`ROADMAP.md`](ROADMAP.md).
 
-## Now: `feat/v2-inputs` (ADR-0005, ADR-0006, ADR-0007, ADR-0008, CONV-0001, CONV-0003)
+## Now: `feat/v2-ion` (ADR-0005, ADR-0007, ADR-0008, CONV-0002, CONV-0006, CONV-0011, CONV-0014, CONV-0015)
 
-**Goal.** The inputs of an `Ion`: `IonData`, the data of the free ion, and
-`CrystalFieldParameters`, the parameters of the crystal field, both
-immutable (ADR-0008), in `qespace_cft`. Every value equals v1's, so the
-`Ion` branch builds on checked inputs. No computed result of v1 changes.
+**Goal.** `Ion`, the core of v2: the ion in its crystal field and a field,
+holding the Hamiltonian and, computed lazily, its eigensystem (ADR-0005),
+for any loop shape (ADR-0007). Its Zeeman term takes the sign of
+CONV-0006, which v1 doesn't (P21); otherwise every result equals v1's.
+No computed result of v1 changes.
 
-**Steps.** Branch `feat/v2-inputs`, one commit each:
+**Steps.** Branch `feat/v2-ion`, one commit each:
 
-1. `feat: tables of qespace_cft`. `tables`, private (ADR-0006): the ion
-   table (J, gJ, the Stevens factors, the form-factor coefficients) and the
-   point groups with their allowed parameters, ported from v1's `ion.py`,
-   `data_containers.py` and `CEFpars.allowed_Bpars`. Tests: every entry
-   equal to v1's.
-2. `feat: IonData of qespace_cft`. `IonData(name)`: `J`, `gJ`, `alpha`,
-   `beta`, `gamma`, `form_factor(Qnorm)`, `form_factor_coefficients`
-   (ADR-0006); an unknown ion raises `ValueError`; immutable, arrays
-   read-only (ADR-0008). P13 and P14 stay in its docstring. Tests: every
-   ion equal to v1's `Ion`, the form factor at |Q| = 0 … 12 Å⁻¹ equal to
-   v1's `mff`; assigning an attribute or writing an array raises.
-3. `feat: CrystalFieldParameters of qespace_cft`.
-   `CrystalFieldParameters(values, notation='stevens', units='meV',
-   point_group='C1')`: `values` maps `(l, m)` integer tuples to numbers or
-   arrays that broadcast to a loop shape S_p (ADR-0007), stored in meV
-   (CONV-0003) read-only; `units` `'meV'`, `'K'`, `'invcm'`; another
-   `notation` raises `NotImplementedError` (ADR-0008); an (l, m) that
-   `stevens_operator` doesn't implement, or a key that isn't two integers,
-   raises `ValueError`; an odd rank warns (`UserWarning`, as v1, Q12);
-   `allowed(point_group)` gives the `(l, m)` of v1's table, its known
-   errors as a strict xfail (review H6). Tests: values and conversions
-   equal to v1's `CEFpars`, the loop shape of array values, immutability,
-   each error and the warning.
-4. `docs: describe the v2 inputs`: `ARCHITECTURE.md` (the module map and
-   test tree of `qespace_cft`), `CHANGELOG.md`.
+1. `feat: the Hamiltonian of Ion`. `Ion(ion_data, parameters,
+   Bxyz=(0, 0, 0))` in `qespace_cft/ion.py`: `hamiltonian`,
+   `Σ_lm B_lm O_lm + gJ μB J·B` (CONV-0006), shape `S + (2J+1, 2J+1)`
+   with S the broadcast of the parameters' shape and `Bxyz`'s
+   `S_f + (3,)` (ADR-0007); inputs checked when built (the types, a
+   finite `Bxyz` with 3 components); immutable, read-only arrays
+   (ADR-0005, ADR-0008). Tests: in zero field equal to v1's `hamiltonian`;
+   in a field B equal to v1's at −B (the two Zeeman signs, P21); a grid of
+   parameters and fields equal to a loop of single points.
+2. `feat: the lazy eigensystem of Ion`. Computed on first access, cached,
+   read-only (ADR-0005): `energies` `S + (2J+1,)`; `eigenvectors`
+   `S + (2J+1, 2J+1)` with `[..., m, n] = <m|n>`, the kets as columns
+   (CONV-0002, ADR-0007); `excitation_energies` `S + (2J+1, 2J+1)`,
+   `[..., i, f] = E_f − E_i` (CONV-0014); `Jxyz` `S + (3, 2J+1, 2J+1)`,
+   `U† J U`. One batched `eigh` of H minus its mean, the mean added back
+   (CONV-0015). Tests: `test_conv_0014_*` (the energies average to zero
+   with `B00 = 0`; ε_if; the free ion in B along z, `E_0 = −gJ μB J B`;
+   Hellmann–Feynman), `test_conv_0002_*` (`U† H U` diagonal; an operator
+   to the eigenbasis and back), `test_conv_0006_*` (the free ion in B along
+   z has ⟨J_z⟩ = −J in its ground state); energies equal to v1's in zero
+   field and in a field; projectors on each level equal to v1's (v1's
+   eigenvectors are rows, review M1); a grid equal to a loop.
+3. `feat: moments and levels of Ion`. `magnetic_moment`, μB per state,
+   `S + (2J+1, 3)`, `−gJ ⟨n|J|n⟩` (CONV-0006); `basis_labels`;
+   `get_degeneracies()` by CONV-0015 for a single point, `ValueError` on a
+   grid (ADR-0008). Tests: `test_conv_0006_*` (the moment along a large
+   field approaches gJ μB J), `test_conv_0015_*` ported; per-level moments
+   and degeneracies equal to v1's.
+4. `feat: summary of Ion`. `summary(show_eigenvectors=True, precision=3)`
+   for a single point, the canonical basis of CONV-0011 (Kramers pairs only
+   for a time-even Hamiltonian). Tests `test_conv_0011_*` ported, every
+   printed state inside its level.
+5. `docs: describe Ion`: `ARCHITECTURE.md`, `CHANGELOG.md`, `AUDIT.md`
+   (P21: done in v2, v1 keeps its sign until 2.0).
 
-**Files.** `qespace_cft/__init__.py`, `qespace_cft/tables.py`,
-`qespace_cft/ion_data.py`, `qespace_cft/parameters.py`,
-`tests/cft/test_tables.py`, `tests/cft/test_ion_data.py`,
-`tests/cft/test_parameters.py`, `ARCHITECTURE.md`, `CHANGELOG.md`.
+**Files.** `qespace_cft/__init__.py`, `qespace_cft/ion.py`,
+`tests/cft/test_ion.py`, `ARCHITECTURE.md`, `CHANGELOG.md`, `AUDIT.md`.
 
-**Not in this step.** The conversion between notations (ADR-0008: Stevens
-only); the sources of the ion table (P14) and the Ce form factor (P13);
-the point groups' errors (H6, for the crystallography symmetry API).
+**Not in this step.** The observables (the next branches); the g-tensor
+(C7).
 
-**Tests.** pytest (948 passed, 19 xfailed on `main`, plus the new ones,
-one more strict xfail for H6), doctests of both packages, ruff. No nox.
+**Tests.** pytest (1244 passed, 20 xfailed on `main`, plus the new ones),
+doctests of both packages, ruff. No nox.
 
 ## After that: the rest of `refactor/api-v2`
 
 Each a branch of its own, each green, each checked against v1 (eigenvectors
 transposed, review M1):
 
-1. **`Ion`:** the Hamiltonian with the sign of CONV-0006 (P21), the lazy,
-   cached, batched eigensystem (ADR-0005, ADR-0007), `energies`,
-   `excitation_energies` (A16, CONV-0014), `Jxyz`, levels by CONV-0015,
-   `get_degeneracies`, `summary` (CONV-0011).
-2. **Thermal observables:** populations, `thermodynamics`, magnetisation
+1. **Thermal observables:** populations, `thermodynamics`, magnetisation
    with and without exchange, `susceptibility` (ADR-0008, CONV-0013).
-3. **Neutron observables:** `scattering_weights` and the cross sections in
+2. **Neutron observables:** `scattering_weights` and the cross sections in
    ADR-0007's shapes (CONV-0007, CONV-0014).
-4. **Release 2.0:** remove `qespace_cef/`, the repository renamed
+3. **Release 2.0:** remove `qespace_cef/`, the repository renamed
    `qespace_cft` by you, a migration guide, a pinned release (review L4).
 
 Then **the g-tensor (C7):** a draft CONV on the CONV-0015 grouping and
