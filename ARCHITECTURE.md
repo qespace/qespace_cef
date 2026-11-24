@@ -5,6 +5,11 @@ How the package is built today (version 1.3.0). Known problems are in
 describes the code as it is and is updated with every change that moves a
 module, a name or a convention (CLAUDE.md, section 7).
 
+One distribution, `qespace_cef`, holds two packages (ADR-0005): v1,
+`qespace_cef/`, described in the sections below, and v2, `qespace_cft/`,
+built next to it and described in the last section. `qespace_cft` imports
+nothing from `qespace_cef`, which is removed at 2.0.
+
 ## Data flow
 
 ```
@@ -120,10 +125,12 @@ tests/
                         loop shape), g values, the mean-field iteration;
                         input validation; strict xfail for P17
   test_performance.py   timing stubs, marker `perf`, deselected by default
+  cft/                  the tests of qespace_cft, see below
 ```
 
 `pyproject.toml` puts `tests/` on the path, so the tests import the
-references as `reference.*`. A known problem from AUDIT.md is a strict `xfail`
+references as `reference.*`, and runs pytest with `--import-mode=importlib`,
+so test files of the same name in `tests/` and `tests/cft/` don't collide. A known problem from AUDIT.md is a strict `xfail`
 that names its ID; it fails (XPASS) once the problem is fixed, and the fix
 removes the marker. A test of a CONV names its ID (`test_conv_0001_*`); a
 reference code that disagrees with an accepted CONV is a strict `xfail`
@@ -135,8 +142,8 @@ from the code under test.
 `docs/` is a Sphinx project: `index.rst` and one page per public object
 (`source/*.rst`, autodoc), built with `uv run python docs/build.py` into
 `docs/_build/html`. The docstrings are in NumPy style (napoleon), with units
-and array shapes. Their examples are doctests, run with
-`uv run pytest --doctest-modules qespace_cef --ignore=qespace_cef/symbolic`
+and array shapes. Their examples are doctests, run for both packages with
+`uv run pytest --doctest-modules qespace_cef qespace_cft --ignore=qespace_cef/symbolic`
 (not part of the default `pytest` run). Known problems are marked in the
 code as `# AUDIT Pn:` and in Warnings sections of the docstrings; the
 findings themselves are in [`AUDIT.md`](AUDIT.md).
@@ -146,3 +153,35 @@ findings themselves are in [`AUDIT.md`](AUDIT.md).
 physics conventions in `decisions/conventions/` (`CONV-xxxx`), one file per
 decision, each from the `_template.md` in its folder. They are not part of
 the Sphinx build. `AUDIT.md`, `PLAN.md` and `ROADMAP.md` track the work.
+
+## qespace_cft (v2, in progress)
+
+The v2 package (ADR-0005), used as `import qespace_cft as cft`, with the
+names of ADR-0006 and the array layout of ADR-0007. Built branch by branch
+(`PLAN.md`); so far the parts that hold no solved state. Every value equals
+v1's, checked by its tests.
+
+| Module | Contents | Depends on |
+|---|---|---|
+| `__init__.py` | Imports the modules below explicitly, lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
+| `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
+| `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, read at call time | – |
+| `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½ | numpy |
+
+Each module lists its public names in `__all__` (ADR-0006, rule 10).
+
+```
+tests/cft/
+  test_init.py          the version equals qespace_cef's; __all__; no import
+                        of qespace_cef and no import * in qespace_cft
+  test_constants.py     each constant against CODATA 2022 written in the
+                        test, and equal to v1's; only public names public
+  test_config.py        the defaults of CONV-0015, equal to v1's
+  test_operators.py     the J matrices (CONV-0005, ported from v1), the
+                        Stevens operators against McPhase (CONV-0001,
+                        ported), Hermiticity; J and every operator equal to
+                        v1's bit for bit for J = 1/2 ... 8; ValueError for
+                        a bad J or (l, m)
+```
+
+The v2 tests import v1 only to compare with it.

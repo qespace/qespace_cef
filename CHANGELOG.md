@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- New package `qespace_cft` next to `qespace_cef` in the same
+  distribution, the start of v2 (ADR-0005), used as
+  `import qespace_cft as cft`. So far: `constants` (`mu_B`, `k_B`,
+  `invcm2meV`, `gamma_n`, `r0`, `gamma_r0_sq`), `config` (`rtol`,
+  `E_floor`) and `operators` (`J_x`, `J_y`, `J_z`, `J_p`, `J_m`,
+  `stevens_operator(J, l, m)`, which replaces `StevensBase`), all equal to
+  v1's values. `qespace_cef` is unchanged; it is removed at 2.0.
 - **Breaking:** `susceptibility(method='perturbation')` of an ion solved in
   a field gives the zero-field susceptibility (CONV-0013): free Ce³⁺ solved
   at 10 T gave χ_zz = 1.485 instead of the Curie value 0.720 μB/T at 2 K
