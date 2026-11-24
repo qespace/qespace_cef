@@ -140,3 +140,150 @@ def test_arrays_are_read_only():
     for array in (ion.Bxyz, ion.hamiltonian):
         with pytest.raises(ValueError):
             array[...] = 0.0
+
+
+# --- the eigensystem ----------------------------------------------------------
+
+# CODATA 2022 (NIST): mu_B = 9.2740100657(29)e-24 J/T, e = 1.602176634e-19 C exact.
+MU_B = 1e3 * 9.2740100657e-24 / 1.602176634e-19  # meV/T
+
+
+def _level_slices(E):
+    """Levels of ascending energies E, split where a gap exceeds 1e-9 of the spread (test's own rule)."""
+    breaks = np.flatnonzero(np.diff(E) > 1e-9 * max(E[-1] - E[0], 1.0)) + 1
+    bounds = [0, *breaks.tolist(), len(E)]
+    return [slice(a, b) for a, b in zip(bounds[:-1], bounds[1:])]
+
+
+@pytest.mark.parametrize("Bxyz", FIELDS)
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_energies_and_projectors_equal_v1(name, pars, Bxyz):
+    """Energies equal v1's at -B to 1e-12 of the spread; the projector on each level equals v1's.
+
+    v1's eigenvectors are rows (review M1), so its projector is V[s].T V[s]*; v2's
+    columns give U[:, s] U[:, s]^dagger. Projectors to 1e-9.
+    """
+    ion, old = _ion(name, pars, Bxyz), _v1(name, pars, -np.asarray(Bxyz))
+    E = ion.energies
+    scale = max(E[-1] - E[0], 1.0)
+    assert np.abs(E - old.energies).max() <= 1e-12 * scale
+    for s in _level_slices(E):
+        P = ion.eigenvectors[:, s] @ ion.eigenvectors[:, s].conj().T
+        P_v1 = old.eigenvectors[s].T @ old.eigenvectors[s].conj()
+        assert np.abs(P - P_v1).max() <= 1e-9
+
+
+@pytest.mark.parametrize("B00", [0.0, 2.5])  # meV
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_conv_0014_energies_average_to_B00(name, pars, B00):
+    """The energies are the eigenvalues of H, not shifted: their mean is B00, in every field."""
+    ion = _ion(name, {**pars, (0, 0): B00}, (0.3, -0.5, 2.0))
+    assert np.mean(ion.energies) == pytest.approx(B00, abs=1e-12 * max(np.ptp(ion.energies), 1.0))
+
+
+def test_conv_0014_excitation_energies():
+    """excitation_energies[..., i, f] = E_f - E_i: zero diagonal, antisymmetric."""
+    pars, fields = _grid()
+    ion = _ion("Ce", pars, fields)
+    eps, E = ion.excitation_energies, ion.energies
+    assert eps.shape == (3, 4, 6, 6)
+    i, f = 1, 4
+    assert np.array_equal(eps[..., i, f], E[..., f] - E[..., i])
+    assert np.array_equal(eps, -np.swapaxes(eps, -1, -2))
+    assert np.all(np.diagonal(eps, axis1=-2, axis2=-1) == 0)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+@pytest.mark.parametrize("B", [0.5, 3.0])  # T
+def test_conv_0014_and_0006_free_ion_in_a_field(name, B):
+    """Free ion, B along z: E_0 = -gJ muB J B (CONV-0014), its ground state has <J_z> = -J (CONV-0006)."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    assert ion.energies[0] == pytest.approx(-gJ * MU_B * J * B, rel=1e-12)
+    assert ion.Jxyz[2, 0, 0].real == pytest.approx(-J, rel=1e-12)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_hellmann_feynman(name, pars):
+    """dE_n/dB_z = gJ muB <n|J_z|n> for the non-degenerate states in a field (CONV-0006 sign)."""
+    B, h = np.array([0.3, -0.5, 2.0]), 1e-5  # T
+    ion = _ion(name, pars, B)
+    dE = (_ion(name, pars, B + [0, 0, h]).energies - _ion(name, pars, B - [0, 0, h]).energies) / (
+        2 * h
+    )
+    expected = ion.ion_data.gJ * MU_B * np.diagonal(ion.Jxyz[2]).real
+    assert np.allclose(dE, expected, rtol=0, atol=1e-6 * np.abs(expected).max())
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0002_eigenvectors_are_columns(name, pars):
+    """U^dagger H U = diag(energies); an operator to the eigenbasis and back: U (U^dagger J U) U^dagger = J."""
+    ion = _ion(name, pars, (0.3, -0.5, 2.0))
+    U, H = ion.eigenvectors, ion.hamiltonian
+    scale = max(np.ptp(ion.energies), 1.0)
+    assert np.abs(U.conj().T @ H @ U - np.diag(ion.energies)).max() <= 1e-12 * scale
+    J = ion.ion_data.J
+    J_free = np.array([cft.operators.J_x(J), cft.operators.J_y(J), cft.operators.J_z(J)])
+    assert np.abs(U @ ion.Jxyz @ U.conj().T - J_free).max() <= 1e-12 * max(J, 1.0)
+
+
+def test_grid_eigensystem_equals_loop():
+    """On a grid of S = (3, 4): energies, Jxyz diagonals and level projectors equal a loop over the points."""
+    pars, fields = _grid()
+    ion = _ion("Ce", pars, fields)
+    assert ion.energies.shape == (3, 4, 6) and ion.eigenvectors.shape == (3, 4, 6, 6)
+    assert ion.Jxyz.shape == (3, 4, 3, 6, 6)
+    for i in range(3):
+        for j in range(4):
+            point = _ion("Ce", *_point(pars, fields, i, j))
+            E = point.energies
+            assert np.abs(ion.energies[i, j] - E).max() <= 1e-12 * max(np.ptp(E), 1.0)
+            for s in _level_slices(E):
+                P = ion.eigenvectors[i, j][:, s] @ ion.eigenvectors[i, j][:, s].conj().T
+                P_point = point.eigenvectors[:, s] @ point.eigenvectors[:, s].conj().T
+                assert np.abs(P - P_point).max() <= 1e-9
+                # the trace of J over a level is basis independent
+                tr = np.trace(ion.Jxyz[i, j][:, s, s], axis1=-2, axis2=-1)
+                assert np.allclose(
+                    tr, np.trace(point.Jxyz[:, s, s], axis1=-2, axis2=-1), atol=1e-10
+                )
+
+
+def test_eigensystem_read_only():
+    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    for array in (ion.energies, ion.eigenvectors, ion.excitation_energies, ion.Jxyz):
+        with pytest.raises(ValueError):
+            array[...] = 0
+
+
+def test_eigensystem_cached():
+    """A second read returns the same cached array object."""
+    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    assert (
+        ion.energies is ion.energies and ion.Jxyz is ion.Jxyz and ion.hamiltonian is ion.hamiltonian
+    )
+
+
+def test_jxyz_is_built_only_when_read():
+    """Reading energies does not build Jxyz (ADR-0005), observed by memory, without private names.
+
+    Ho3+ on 2000 points: Jxyz takes 2000 x 3 x 17^2 x 16 B = 27.7 MB, H and the
+    eigenvectors 9.2 MB each. Reading energies keeps H, U and E (about 18.5 MB),
+    less than one Jxyz; reading Jxyz then keeps at least one Jxyz more.
+    """
+    import tracemalloc
+
+    pars = {(2, 0): np.linspace(-0.2, 0.2, 2000), (4, 0): 1e-3, (6, 6): 1e-5}
+    ion = _ion("Ho", pars)
+    jxyz_bytes = 2000 * 3 * 17**2 * 16
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        ion.energies
+        after_energies = tracemalloc.get_traced_memory()[0]
+        ion.Jxyz
+        after_jxyz = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert after_energies - before < jxyz_bytes
+    assert after_jxyz - after_energies >= jxyz_bytes

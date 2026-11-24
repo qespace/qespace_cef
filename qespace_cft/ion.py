@@ -131,3 +131,67 @@ class Ion:
         # Zeeman term +gJ muB J.B (CONV-0006), B in T and muB in meV/T.
         H += self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self.Bxyz, self._J_free())
         return _read_only(H)
+
+    # --- the eigensystem, computed on first access -----------------------------
+
+    def _eigensystem(self) -> tuple[np.ndarray, np.ndarray]:
+        """(energies, eigenvectors), one batched eigh, cached."""
+        return self._cached("eigensystem", self._solve)
+
+    def _solve(self) -> tuple[np.ndarray, np.ndarray]:
+        H = self.hamiltonian
+        n = H.shape[-1]
+        # Solve H minus its mean and add the mean back: the eigensolver's error
+        # scales with the spread of the energies, not with a shift (CONV-0015).
+        mean = np.trace(H, axis1=-2, axis2=-1).real / n
+        values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+        return _read_only(values + mean[..., np.newaxis]), _read_only(vectors)
+
+    @property
+    def energies(self) -> NDArray[np.float64]:
+        """The eigenvalues of ``hamiltonian`` in meV, ascending, shape S + (2J+1,), read-only.
+
+        Not shifted (CONV-0014): with ``B00 = 0`` they average to zero, the
+        centre of gravity of the J multiplet, in every field.
+        """
+        return self._eigensystem()[0]
+
+    @property
+    def eigenvectors(self) -> NDArray[np.complex128]:
+        """The eigenvectors as columns, shape S + (2J+1, 2J+1), read-only.
+
+        ``eigenvectors[..., m, n] = <m|n>`` (CONV-0002, ADR-0007): m the
+        free-ion basis of CONV-0005, n the eigenstate of ``energies[..., n]``;
+        ``H U = U D``. Inside a degenerate level the basis is whatever the
+        eigensolver returns.
+        """
+        return self._eigensystem()[1]
+
+    @property
+    def excitation_energies(self) -> NDArray[np.float64]:
+        """The excitation energies in meV, shape S + (2J+1, 2J+1), read-only.
+
+        ``excitation_energies[..., i, f] = E_f - E_i`` (CONV-0014), from
+        eigenstate i to eigenstate f; positive is neutron energy loss.
+        """
+
+        def build():
+            E = self.energies
+            return _read_only(E[..., np.newaxis, :] - E[..., :, np.newaxis])
+
+        return self._cached("excitation_energies", build)
+
+    @property
+    def Jxyz(self) -> NDArray[np.complex128]:
+        r"""J in the eigenbasis, shape S + (3, 2J+1, 2J+1), read-only.
+
+        ``Jxyz[..., a, i, f] = <i|J_a|f>``, :math:`U^\dagger J_a U` (CONV-0002),
+        a = x, y, z in the local frame. Built only when read.
+        """
+
+        def build():
+            U = self.eigenvectors[..., np.newaxis, :, :]  # S + (1, 2J+1, 2J+1)
+            U_dagger = np.conj(np.swapaxes(U, -1, -2))
+            return _read_only(U_dagger @ (self._J_free() @ U))  # S + (3, 2J+1, 2J+1)
+
+        return self._cached("Jxyz", build)
