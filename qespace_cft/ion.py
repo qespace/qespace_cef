@@ -249,6 +249,133 @@ class Ion:
         E = self.energies
         return [[float(np.mean(E[s])), s.stop - s.start] for s in _levels(E)]
 
+    # --- the level scheme as text ---------------------------------------------
+
+    def summary(self, show_eigenvectors: bool = True, precision: int = 3) -> str:
+        """The level scheme of a single point as text: levels, degeneracies, states.
+
+        The levels are measured from the ground state, whose energy
+        ``energies[0]`` is in the first line (CONV-0014), and grouped by
+        CONV-0015. Under each level its states are printed in the canonical
+        basis of CONV-0011, in the free-ion kets, leaving out coefficients
+        smaller than ``10**-precision`` (one at the cutoff is kept):
+
+        1. J_z is diagonalised inside the level, states ordered by <J_z>
+           ascending; where J_z is degenerate there (within
+           ``config.rtol * J``), J_x and then J_y inside that subspace.
+        2. Half-integer J, zero field and no parameter of odd rank (a
+           Hamiltonian even under time reversal): each state with <J_z> < 0
+           gets the phase that makes its largest component real and positive,
+           and its partner is its time reverse, Θ|m> = (-1)^(J-m) |-m>
+           followed by complex conjugation.
+        3. Otherwise each state gets that phase on its own.
+
+        Every printed state lies inside its level; ``eigenvectors`` are not
+        changed.
+
+        Parameters
+        ----------
+        show_eigenvectors : bool, optional
+            If True (default), list the states under each level.
+        precision : int, optional
+            Decimals of the energies (meV) and of the coefficients. Default 3.
+
+        Returns
+        -------
+        str
+            One block per level, e.g. ``'E(1) =\\t6.000 meV\\t 2-fold
+            degenerate'`` followed by its states.
+
+        Raises
+        ------
+        ValueError
+            On a grid (``shape != ()``).
+
+        Warnings
+        --------
+        Where J_z, J_x and J_y are all degenerate inside a level (no J matrix
+        element splits it, e.g. the non-magnetic doublet of a cubic field),
+        rule 1 does not fix the basis, and the printed states there remain
+        an arbitrary basis of the level.
+        """
+        if self.shape != ():
+            raise ValueError(f"summary is defined for a single point, not shape {self.shape}.")
+        J = self.ion_data.J
+        odd_rank = any(
+            rank % 2 == 1 and np.any(v != 0) for (rank, _), v in self.parameters.values.items()
+        )
+        kramers = J % 1 == 0.5 and not np.any(self.Bxyz) and not odd_rank
+        cutoff = 10.0**-precision * (1 - config.rtol)
+        E = self.energies
+        lines = [
+            f"Energy levels{' and eigenvectors' if show_eigenvectors else ''}, energies above the "
+            f"ground state (E_0 = {E[0]:.{precision}f} meV):"
+        ]
+        for level, states in enumerate(_levels(E)):
+            degeneracy = states.stop - states.start
+            block = [
+                f"E({level:d}) =\t{E[states.start] - E[0]:.{precision}f} meV\t"
+                f"{degeneracy:2d}-fold degenerate"
+            ]
+            if show_eigenvectors:
+                rows = self.eigenvectors[:, states].T  # the level's kets as rows
+                for ket in _canonical_basis(rows, J, kramers):
+                    components = [
+                        f"({c:.{precision}f}){label}"
+                        for c, label in zip(ket, self.basis_labels)
+                        if np.abs(c) >= cutoff
+                    ]
+                    block.append(f"ev_{level}: " + " + ".join(components))
+            lines.append("\n".join(block))
+        return "\n\n".join(lines) + "\n"
+
+
+def _time_reversal(v: np.ndarray) -> np.ndarray:
+    """Θ|m> = (-1)^(J-m) |-m>, then complex conjugation (CONV-0011); v in |J>, ..., |-J>."""
+    return ((-1.0) ** np.arange(len(v)) * v.conj())[::-1]
+
+
+def _fix_phase(v: np.ndarray) -> np.ndarray:
+    """v times the phase that makes its largest component real and positive.
+
+    Components equal to the largest within ``config.rtol`` count as largest,
+    and the first in basis order is used, so rounding cannot switch them.
+    """
+    size = np.abs(v)
+    k = int(np.flatnonzero(size >= size.max() * (1 - config.rtol))[0])
+    return v * (size[k] / v[k])
+
+
+def _diagonalise_inside(states: np.ndarray, operators: list, tolerance: float) -> np.ndarray:
+    """Diagonalise operators[0] in the span of the rows of states, ascending; recurse
+    with the next operator where its eigenvalues agree within tolerance (CONV-0011, rule 1)."""
+    if len(states) == 1 or not operators:
+        return states
+    values, U = np.linalg.eigh(states.conj() @ operators[0] @ states.T)
+    states = U.T @ states  # row mu = sum_k U[k, mu] states[k]
+    bounds = [0, *(np.flatnonzero(np.diff(values) > tolerance) + 1).tolist(), len(values)]
+    return np.vstack(
+        [
+            _diagonalise_inside(states[start:stop], operators[1:], tolerance)
+            for start, stop in zip(bounds[:-1], bounds[1:])
+        ]
+    )
+
+
+def _canonical_basis(states: np.ndarray, J: float, kramers: bool) -> np.ndarray:
+    """The basis of CONV-0011 for one level, rows in the free-ion basis, from any
+    orthonormal basis of it; Kramers pairs by time reversal if ``kramers``."""
+    states = _diagonalise_inside(states, [J_z(J), J_x(J), J_y(J)], config.rtol * J)
+    if not kramers:
+        return np.array([_fix_phase(v) for v in states])
+    # The order is antisymmetric under time reversal, which flips J: the
+    # partner of state i (<J_z> < 0) is state d - 1 - i.
+    d = len(states)
+    for i in range(d // 2):
+        states[i] = _fix_phase(states[i])
+        states[d - 1 - i] = _time_reversal(states[i])
+    return states
+
 
 def _levels(energies: np.ndarray) -> list[slice]:
     """The levels of CONV-0015 as slices of the ascending energies of one point."""

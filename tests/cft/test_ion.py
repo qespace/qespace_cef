@@ -376,3 +376,116 @@ def test_conv_0015_tolerance_read_from_config_at_call_time(monkeypatch):
     assert [d for _, d in ion.get_degeneracies()] == [2, 2, 2]
     monkeypatch.setattr(cft.config, "rtol", 1e-9)  # tolerance 1e-9 meV: one level
     assert [d for _, d in ion.get_degeneracies()] == [6]
+
+
+# --- summary: the canonical basis of CONV-0011 ---------------------------------
+
+CANONICAL_CASES = [  # (ion, parameters in meV, field in T), test values
+    ("Ce", {(2, 0): 0.5, (4, 0): 0.01, (4, 4): 0.1}, (0, 0, 0)),  # Kramers doublets
+    ("Ce", CASES[1][1], (0, 0, 0)),
+    ("Nd", {(4, 0): 0.01, (4, 4): 0.05, (6, 0): 1e-4, (6, 4): -21e-4}, (0, 0, 0)),  # quartets
+    ("Pr", {(2, 0): 0.3, (4, 0): 0.01, (4, 4): 0.05}, (0, 0, 0)),  # non-Kramers doublets
+    ("Er", CASES[4][1], (0.1, 0.2, 0.3)),  # a field: no degeneracy
+]
+
+
+def _printed_basis(text, labels):
+    """The states summary prints, one array per level, rows in the free-ion basis."""
+    import re
+
+    levels = []
+    for block in text.strip().split("\n\n")[1:]:
+        rows = []
+        for line in block.splitlines()[1:]:
+            v = np.zeros(len(labels), complex)
+            for coefficient, ket in re.findall(r"\(([^()]*)\)(\|[^>]*>)", line):
+                v[labels.index(ket)] = complex(coefficient)
+            rows.append(v)
+        levels.append(np.array(rows))
+    return levels
+
+
+def _jz(J):
+    return np.diag(np.arange(J, -J - 1, -1))
+
+
+def _time_reversed(v, J):
+    """Theta|m> = (-1)^(J-m) |-m>, then complex conjugation; v in |J>, ..., |-J>."""
+    m = np.arange(J, -J - 1, -1)
+    out = np.zeros_like(v)
+    for i, mi in enumerate(m):
+        out[list(m).index(-mi)] = (-1) ** round(J - mi) * np.conj(v[i])
+    return out
+
+
+@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES)
+def test_conv_0011_printed_basis_equals_v1(name, pars, field):
+    """The printed canonical basis equals v1's (at -B), which v1 tests for invariance
+    under a rotation inside each level; numerically, at precision 12."""
+    ion, old = _ion(name, pars, field), _v1(name, pars, -np.asarray(field, float))
+    labels = list(ion.basis_labels)
+    mine = _printed_basis(ion.summary(precision=12), labels)
+    theirs = _printed_basis(old.summary(precision=12), labels)
+    assert len(mine) == len(theirs)
+    for a, b in zip(mine, theirs):
+        assert np.allclose(a, b, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES)
+def test_conv_0011_jz_ascending_phases_and_level(name, pars, field):
+    """<J_z> ascends in each level; the states with their own phase have their largest
+    component real and positive; every printed state lies in its level (rules 1-3)."""
+    ion = _ion(name, pars, field)
+    J = ion.ion_data.J
+    kramers = J % 1 == 0.5 and not np.any(field)
+    start = 0
+    for states in _printed_basis(ion.summary(precision=12), list(ion.basis_labels)):
+        d = len(states)
+        U = ion.eigenvectors[:, start : start + d]
+        assert np.abs(states.T - U @ (U.conj().T @ states.T)).max() < 1e-9
+        jz = np.einsum("ik,kl,il->i", states.conj(), _jz(J), states).real
+        assert np.all(np.diff(jz) >= -1e-9)
+        for v in states[jz < 0] if kramers else states:
+            largest = v[np.argmax(np.abs(v))]
+            assert abs(largest.imag) <= 1e-9 and largest.real > 0
+        start += d
+
+
+@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES[:3])
+def test_conv_0011_kramers_partners_by_time_reversal(name, pars, field):
+    """Kramers ion in zero field: the partner of each state with <J_z> < 0 is Theta of it."""
+    ion = _ion(name, pars, field)
+    J = ion.ion_data.J
+    for states in _printed_basis(ion.summary(precision=12), list(ion.basis_labels)):
+        d = len(states)
+        for i in range(d // 2):
+            assert np.allclose(_time_reversed(states[i], J), states[d - 1 - i], rtol=0, atol=1e-9)
+
+
+def test_summary_odd_rank_pairs_nothing_and_states_lie_in_level():
+    """Ce3+ with B20=1, B10=-6 meV: the ground level is |1/2>, |3/2> (review H5)."""
+    with pytest.warns(UserWarning):
+        pars = cft.CrystalFieldParameters({(2, 0): 1.0, (1, 0): -6.0})
+    ion = cft.Ion(cft.IonData("Ce"), pars)
+    ground = _printed_basis(ion.summary(precision=12), list(ion.basis_labels))[0]
+    labels = list(ion.basis_labels)
+    weights = np.abs(ground) ** 2
+    assert np.allclose(weights.sum(0)[[labels.index("|1/2>"), labels.index("|3/2>")]], 1.0)
+
+
+def test_summary_format_and_precision_zero():
+    """The text of v1: E_0 in the header, one block per level; precision=0 keeps pure kets."""
+    ion = _ion("Ce", {(2, 0): 1.0})
+    text = ion.summary()
+    assert "(E_0 = -8.000 meV)" in text
+    for level, energy in enumerate(["0.000", "6.000", "18.000"]):
+        assert f"E({level}) =\t{energy} meV\t 2-fold degenerate" in text
+    lines = [line for line in ion.summary(precision=0).splitlines() if line.startswith("ev_")]
+    assert len(lines) == 6 and all("|" in line for line in lines)
+    assert "ev_" not in ion.summary(show_eigenvectors=False)
+
+
+def test_summary_on_a_grid_raises():
+    pars, fields = _grid()
+    with pytest.raises(ValueError):
+        _ion("Ce", pars, fields).summary()
