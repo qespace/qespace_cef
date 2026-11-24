@@ -31,7 +31,7 @@ uv run --no-project --isolated --with-editable . --with pytest pytest
 ```bash
 uv run pytest                     # tests; perf stubs and known problems excluded
 uv run pytest -m perf -s          # the performance stubs, with timings
-uv run pytest --doctest-modules qespace_cef --ignore=qespace_cef/symbolic
+uv run pytest --doctest-modules qespace_cef qespace_cft --ignore=qespace_cef/symbolic
 uv run ruff check .
 uv run ruff format --check .      # `uv run ruff format .` to apply
 uv run nox                        # before a release: numpy x Python matrix
