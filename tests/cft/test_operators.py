@@ -68,11 +68,56 @@ def test_conv_0005_jminus_jx_jy(J):
 
 
 @pytest.mark.parametrize("J", J_VALUES)
-def test_conv_0005_commutator_and_j_squared(J):
-    """CONV-0005: [J_x, J_y] = i J_z and J_x^2 + J_y^2 + J_z^2 = J(J+1)."""
-    Jx, Jy, Jz = J_x(J), J_y(J), J_z(J)
-    assert _close(Jx @ Jy - Jy @ Jx, 1j * Jz)
-    assert _close(Jx @ Jx + Jy @ Jy + Jz @ Jz, J * (J + 1) * np.eye(int(2 * J + 1)))
+def test_conv_0005_j_squared(J):
+    """CONV-0005: J^2 = J_x^2 + J_y^2 + J_z^2 = J(J+1) 1, and [J^2, J_a] = 0 for a = x, y, z."""
+    J2 = sum(Ja @ Ja for Ja in (J_x(J), J_y(J), J_z(J)))
+    _assert_equal_on_scale(J2, J * (J + 1) * np.eye(int(2 * J + 1)), J)
+    for Ja in (J_x(J), J_y(J), J_z(J)):
+        _assert_equal_on_scale(_commutator(J2, Ja), np.zeros_like(J2), J)
+
+
+# The Levi-Civita symbol, written out: +1 for cyclic (x, y, z), -1 for anticyclic.
+AXES = "xyz"
+LEVI_CIVITA = {
+    ("x", "y", "z"): 1,
+    ("y", "z", "x"): 1,
+    ("z", "x", "y"): 1,
+    ("x", "z", "y"): -1,
+    ("z", "y", "x"): -1,
+    ("y", "x", "z"): -1,
+}
+J_COMPONENT = {"x": J_x, "y": J_y, "z": J_z}
+
+
+def _commutator(A, B):
+    return A @ B - B @ A
+
+
+def _assert_equal_on_scale(a, b, J):
+    """a == b to 1e-12 of J(J+1), the scale of products of two J matrices (CLAUDE.md 5.6)."""
+    assert np.abs(a - b).max() <= 1e-12 * max(J * (J + 1), 1.0)
+
+
+@pytest.mark.parametrize("b", AXES)
+@pytest.mark.parametrize("a", AXES)
+@pytest.mark.parametrize("J", J_VALUES)
+def test_conv_0005_commutators(J, a, b):
+    """CONV-0005, hbar = 1: [J_a, J_b] = i sum_c eps_abc J_c, for every ordered pair (a, b).
+
+    a = b gives zero; the reversed pair gives the opposite sign.
+    """
+    expected = sum(1j * LEVI_CIVITA.get((a, b, c), 0) * J_COMPONENT[c](J) for c in AXES)
+    commutator = _commutator(J_COMPONENT[a](J), J_COMPONENT[b](J))
+    _assert_equal_on_scale(commutator, expected, J)
+
+
+@pytest.mark.parametrize("J", J_VALUES)
+def test_conv_0005_ladder_commutators(J):
+    """CONV-0005: [J_z, J_+] = J_+, [J_z, J_-] = -J_-, [J_+, J_-] = 2 J_z."""
+    Jz, Jp, Jm = J_z(J), J_p(J), J_m(J)
+    _assert_equal_on_scale(_commutator(Jz, Jp), Jp, J)
+    _assert_equal_on_scale(_commutator(Jz, Jm), -Jm, J)
+    _assert_equal_on_scale(_commutator(Jp, Jm), 2 * Jz, J)
 
 
 V1_NAMES = {J_x: v1.J_x, J_y: v1.J_y, J_z: v1.J_z, J_p: v1.J_plus, J_m: v1.J_minus}
