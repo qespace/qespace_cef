@@ -7,9 +7,11 @@ package imports nothing from ``qespace_cef``.
 
 from importlib.metadata import version as _version
 
-from . import config, constants, operators
+from . import config, constants, operators, parameters
+from .ion_data import IonData
+from .parameters import CrystalFieldParameters
 
-__all__ = ["config", "constants", "operators"]
+__all__ = ["config", "constants", "operators", "parameters", "IonData", "CrystalFieldParameters"]
 
 # The version is set in pyproject.toml only; the distribution is still qespace_cef.
 __version__ = _version("qespace_cef")
