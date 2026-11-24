@@ -437,7 +437,7 @@ def stevens_operator(J: float, l: int, m: int) -> NDArray:  # noqa: E741
     -------
     ndarray, shape (2J+1, 2J+1)
         The Hermitian matrix of the operator, dimensionless: real for
-        m >= 0, purely imaginary (complex dtype) for m < 0 and for (1, -1).
+        m >= 0, purely imaginary (complex dtype) for m < 0.
 
     Raises
     ------
