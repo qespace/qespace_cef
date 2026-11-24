@@ -11,6 +11,13 @@
   `E_floor`) and `operators` (`J_x`, `J_y`, `J_z`, `J_p`, `J_m`,
   `stevens_operator(J, l, m)`, which replaces `StevensBase`), all equal to
   v1's values. `qespace_cef` is unchanged; it is removed at 2.0.
+- `qespace_cft` gets the inputs of an ion, both immutable (ADR-0008):
+  `IonData(name)` (v1 `Ion`), with `alpha`, `beta`, `gamma`,
+  `form_factor(Qnorm)` and `form_factor_coefficients`, and
+  `CrystalFieldParameters(values, notation='stevens', units='meV',
+  point_group='C1')` (v1 `CEFpars`), with `(l, m)` keys, array values that
+  broadcast to a loop shape, and `parameters.allowed(point_group)`. Values
+  equal v1's.
 - **Breaking:** `susceptibility(method='perturbation')` of an ion solved in
   a field gives the zero-field susceptibility (CONV-0013): free Ce³⁺ solved
   at 10 T gave χ_zz = 1.485 instead of the Curie value 0.720 μB/T at 2 K

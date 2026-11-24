@@ -158,15 +158,19 @@ the Sphinx build. `AUDIT.md`, `PLAN.md` and `ROADMAP.md` track the work.
 
 The v2 package (ADR-0005), used as `import qespace_cft as cft`, with the
 names of ADR-0006 and the array layout of ADR-0007. Built branch by branch
-(`PLAN.md`); so far the parts that hold no solved state. Every value equals
-v1's, checked by its tests.
+(`PLAN.md`); so far the parts that hold no solved state: the operators and
+the inputs of an ion, all immutable (ADR-0008). Every value equals v1's,
+checked by its tests.
 
 | Module | Contents | Depends on |
 |---|---|---|
-| `__init__.py` | Imports the modules below explicitly, lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
+| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters` and the classes `IonData`, `CrystalFieldParameters` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
 | `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
 | `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, read at call time | – |
 | `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½ | numpy |
+| `tables.py` | Private (ADR-0006): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
+| `ion_data.py` | `IonData(name)` (v1 `Ion`): `name`, `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor_coefficients` (read-only), `form_factor(Qnorm)` (dipole, v1's formula); immutable; `ValueError` for an unknown ion | `tables`, numpy |
+| `parameters.py` | `CrystalFieldParameters(values, notation='stevens', units='meV', point_group='C1')` (v1 `CEFpars`): `values`, a read-only mapping of `(l, m)` to read-only arrays in meV; `shape`, the loop shape S_p (ADR-0007); `notation`; `point_group` (Schoenflies). Stevens only (ADR-0008), an odd rank warns; immutable. `allowed(point_group)`, the allowed (l, m) | `constants`, `operators`, `tables`, numpy |
 
 Each module lists its public names in `__all__` (ADR-0006, rule 10).
 
@@ -182,6 +186,14 @@ tests/cft/
                         ported), Hermiticity; J and every operator equal to
                         v1's bit for bit for J = 1/2 ... 8; ValueError for
                         a bad J or (l, m)
+  test_tables.py        every ion entry, point-group row and allowed list
+                        equal to v1's; the lookups by any name as v1's
+  test_ion_data.py      every ion and its form factor (|Q| = 0 ... 12 1/A)
+                        equal to v1's bit for bit; immutability; errors
+  test_parameters.py    values in meV equal to v1's CEFpars from meV, K and
+                        cm^-1; the loop shape; immutability; each error and
+                        the odd-rank warning; allowed() equal to v1's for
+                        every point-group name; strict xfail for H6
 ```
 
 The v2 tests import v1 only to compare with it.
