@@ -3,6 +3,7 @@ r"""The ion in its crystal field and a magnetic field (ADR-0005: v1's ``CEFion``
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from . import config
 from . import constants as C
 from .ion_data import IonData
 from .operators import J_x, J_y, J_z, stevens_operator
@@ -195,3 +196,63 @@ class Ion:
             return _read_only(U_dagger @ (self._J_free() @ U))  # S + (3, 2J+1, 2J+1)
 
         return self._cached("Jxyz", build)
+
+    # --- moments and levels --------------------------------------------------
+
+    @property
+    def magnetic_moment(self) -> NDArray[np.float64]:
+        r"""The magnetic moment of each eigenstate in μB, shape S + (2J+1, 3), read-only.
+
+        :math:`\vec{\mu}_n = -g_J \langle n|\hat{\vec{J}}|n\rangle` (CONV-0006),
+        xyz in the local frame. Inside a degenerate level the moments of
+        single states depend on the basis; their sum over the level does not.
+        """
+
+        def build():
+            diagonal = np.diagonal(self.Jxyz, axis1=-2, axis2=-1).real  # S + (3, 2J+1)
+            return _read_only(-self.ion_data.gJ * np.swapaxes(diagonal, -1, -2))
+
+        return self._cached("magnetic_moment", build)
+
+    @property
+    def basis_labels(self) -> tuple[str, ...]:
+        """The kets of the free-ion basis of CONV-0005, e.g. ``('|5/2>', ..., '|-5/2>')``."""
+        J = self.ion_data.J
+        m_values = [J - i for i in range(int(2 * J + 1))]
+        if J % 1 == 0:
+            return tuple(f"|{int(m)}>" for m in m_values)
+        return tuple(f"|{int(2 * m)}/2>" for m in m_values)
+
+    def get_degeneracies(self) -> list[list]:
+        """The levels of CONV-0015 and their degeneracies, for a single point.
+
+        The ``energies`` are grouped into levels with the tolerance
+        ``rtol * max(max E - min E, E_floor)`` from :mod:`qespace_cft.config`,
+        read at call time.
+
+        Returns
+        -------
+        list of [float, int]
+            ``[energy, degeneracy]`` for each level, ascending: the mean of the
+            level's energies in meV (CONV-0014) and the number of its states.
+
+        Raises
+        ------
+        ValueError
+            On a grid (``shape != ()``): the levels differ from point to point
+            (ADR-0008).
+        """
+        if self.shape != ():
+            raise ValueError(
+                f"get_degeneracies is defined for a single point, not shape {self.shape}."
+            )
+        E = self.energies
+        return [[float(np.mean(E[s])), s.stop - s.start] for s in _levels(E)]
+
+
+def _levels(energies: np.ndarray) -> list[slice]:
+    """The levels of CONV-0015 as slices of the ascending energies of one point."""
+    E = np.asarray(energies, dtype=float)
+    tolerance = config.rtol * max(float(E[-1] - E[0]), config.E_floor)
+    bounds = [0, *(np.flatnonzero(np.diff(E) > tolerance) + 1).tolist(), E.size]
+    return [slice(start, stop) for start, stop in zip(bounds[:-1], bounds[1:])]

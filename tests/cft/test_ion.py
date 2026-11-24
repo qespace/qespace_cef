@@ -287,3 +287,92 @@ def test_jxyz_is_built_only_when_read():
         tracemalloc.stop()
     assert after_energies - before < jxyz_bytes
     assert after_jxyz - after_energies >= jxyz_bytes
+
+
+# --- moments and levels ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_conv_0006_moment_along_a_large_field(name, pars):
+    """The ground-state moment along B approaches gJ J (muB) as the field grows (CONV-0006).
+
+    The moment is -gJ <J>, along B, not against it.
+    """
+    direction = np.array([0.3, -0.5, 1.0]) / np.linalg.norm([0.3, -0.5, 1.0])
+    along = []
+    for B in [10.0, 100.0, 1e3, 1e4, 1e5]:  # T; cubic Pr needs 1e5 T for 1e-4
+        ion = _ion(name, pars, B * direction)
+        along.append(ion.magnetic_moment[0] @ direction)
+    target = ion.ion_data.gJ * ion.ion_data.J
+    deviation = np.abs(np.array(along) - target) / target
+    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-4 and along[0] > 0
+
+
+@pytest.mark.parametrize("Bxyz", FIELDS)
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_level_moments_and_degeneracies_equal_v1(name, pars, Bxyz):
+    """Per level, the summed moment is minus v1's at -B (v1's moment +gJ<J>, P21); levels equal v1's."""
+    ion, old = _ion(name, pars, Bxyz), _v1(name, pars, -np.asarray(Bxyz))
+    levels = ion.get_degeneracies()
+    assert [d for _, d in levels] == [d for _, d in old.get_degeneracies()]
+    assert np.allclose(
+        [e for e, _ in levels],
+        [e for e, _ in old.get_degeneracies()],
+        rtol=0,
+        atol=1e-12 * max(np.ptp(ion.energies), 1),
+    )
+    start = 0
+    for _, d in levels:
+        s = slice(start, start + d)
+        assert np.allclose(ion.magnetic_moment[s].sum(0), -old.magnetic_moment[s].sum(0), atol=1e-9)
+        start += d
+
+
+def test_basis_labels_equal_v1():
+    for name in ["Ce", "Pr", "Ho"]:
+        assert (
+            list(_ion(name, {}).basis_labels) == v1.CEFion(v1.Ion(name), v1.CEFpars({})).freeionkets
+        )
+
+
+def test_get_degeneracies_on_a_grid_raises():
+    pars, fields = _grid()
+    with pytest.raises(ValueError):
+        _ion("Ce", pars, fields).get_degeneracies()
+
+
+KRAMERS_IONS = ["Ce", "Nd", "Sm", "Dy", "Er", "Yb"]
+CEF_SCALE = {2: 0.5, 4: 0.01, 6: 1e-4}  # meV, test values
+
+
+def _random_low_symmetry(rng):
+    """Every B_lm of rank 2, 4, 6, random: no symmetry left but time reversal."""
+    return {(r, m): CEF_SCALE[r] * rng.normal() for r in (2, 4, 6) for m in range(-r, r + 1)}
+
+
+def test_conv_0015_kramers_doublets_are_one_level():
+    """In 60 low-symmetry Hamiltonians of Kramers ions every level is one exact doublet."""
+    rng = np.random.default_rng(15)
+    for k in range(60):
+        ion = _ion(KRAMERS_IONS[k % len(KRAMERS_IONS)], _random_low_symmetry(rng))
+        assert [d for _, d in ion.get_degeneracies()] == [2] * (len(ion.energies) // 2)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Pr", "Nd", "Sm", "Tb", "Dy", "Ho", "Er", "Tm", "Yb"])
+def test_conv_0015_free_ion_is_one_level(name):
+    ion = _ion(name, {})
+    assert ion.get_degeneracies() == [[0.0, int(2 * ion.ion_data.J + 1)]]
+
+
+@pytest.mark.parametrize("B00", [0.0, 10.0])  # meV
+def test_conv_0015_grouping_independent_of_B00(B00):
+    """Ce3+ with B20 = 5e-11 meV keeps three doublets with B00 = 10 meV (review M5)."""
+    assert [d for _, d in _ion("Ce", {(2, 0): 5e-11, (0, 0): B00}).get_degeneracies()] == [2, 2, 2]
+
+
+def test_conv_0015_tolerance_read_from_config_at_call_time(monkeypatch):
+    """rtol comes from qespace_cft.config when get_degeneracies is called."""
+    ion = _ion("Ce", {(2, 0): 5e-11})  # three doublets split by 3e-10 and 4.5e-10 meV
+    assert [d for _, d in ion.get_degeneracies()] == [2, 2, 2]
+    monkeypatch.setattr(cft.config, "rtol", 1e-9)  # tolerance 1e-9 meV: one level
+    assert [d for _, d in ion.get_degeneracies()] == [6]
