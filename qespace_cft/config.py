@@ -5,9 +5,7 @@ they are imported, so an assignment changes every later call, e.g.
 ``qespace_cft.config.rtol = 1e-8``.
 """
 
-# log_level is public too, but not yet in __all__: tests/cft/test_config.py, outside
-# the logging trial, fixes the list (reported to the advisor).
-__all__ = ["rtol", "E_floor"]
+__all__ = ["rtol", "E_floor", "log_level"]
 
 rtol = 1e-10
 """Relative tolerance of CONV-0015, dimensionless: two energies are one level
