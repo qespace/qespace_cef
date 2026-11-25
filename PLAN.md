@@ -40,8 +40,10 @@ Requires `feat/v2-ion` merged: `Ion` is the one place that logs. v1 and
    test tree), `CHANGELOG.md`.
 
 **Files.** `qespace_cft/config.py`, `qespace_cft/__init__.py`,
-`qespace_cft/ion.py`, `tests/cft/test_logging.py`, `ARCHITECTURE.md`,
-`CHANGELOG.md`.
+`qespace_cft/ion.py`, `qespace_cft/_logging.py`, `tests/cft/test_logging.py`,
+`tests/cft/test_config.py`, `ARCHITECTURE.md`, `CHANGELOG.md`. The last
+two source files were added after the review of the trial (2026-11-25),
+for the corrections to the revised draft ADR-0009.
 
 **The report** gives, besides the numbers, findings for ADR-0009:
 - the output of a full `pytest` run with `None` and with `'DEBUG'`

@@ -31,19 +31,22 @@ level always the user's to change.
 
 Option 4, for `qespace_cft`.
 
-- **One logger per module,** `logging.getLogger(__name__)`, so every
-  message carries its module (`qespace_cft.ion`, `qespace_cft.observables`)
-  and the user can set each module's level on its own.
-- **One handler of the package, its level in `config`.** The package
-  attaches one handler to the `qespace_cft` logger, printing
-  `module | level | message`. It reads `config.log_level` at every message
-  (as the tolerances are read at call time): `None` prints nothing, a
-  level name prints that level and above. The default is `None` while the
-  package is developed; when it is mature the default becomes `'INFO'`,
-  with a line in the changelog. Messages also pass on to the root logger,
-  so tests and the user's own logging see them; a user who configures
-  logging themselves sets `config.log_level = None` to avoid every line
-  twice.
+- **One logger per module,** named after the module (`qespace_cft.ion`,
+  `qespace_cft.observables`), so every message carries its module and the
+  user can set each module's level on its own. Modules take it from one
+  helper of the package, which attaches the gate below.
+- **`config.log_level` gates every message at its source,** read at every
+  message (as the tolerances are read at call time): `None` lets no message
+  leave the package, neither to its own handler nor to the user's logging;
+  a level name or number lets that level and above through; any other
+  value raises `ValueError` at the next message. The default is `None`
+  while the package is developed; when it is mature the default becomes
+  `'INFO'`, with a line in the changelog.
+- **One handler of the package, which steps back.** It prints the messages
+  that pass the gate as `module | level | message` on the current stderr,
+  but only while the user has not configured logging (the root logger has
+  no handler). Once they have, the messages go to their handlers alone, at
+  their levels and in their format, so no line appears twice.
 - **The channel follows who must act:**
 
   | Situation | Channel |
@@ -67,8 +70,14 @@ Option 4, for `qespace_cft`.
 ## Consequences
 
 With `config.log_level = None`, development runs and tests print no log
-messages; warnings still show, once per place in the code. Tests check
-messages with pytest's `caplog` and warnings with `pytest.warns`. Setting
+messages, also where the user or pytest has configured logging (the trial
+branch `feat/v2-logging-trial` showed the `DEBUG` lines reaching a user's
+`logging.basicConfig(level='INFO')` when only the handler was gated);
+warnings still show, once per place in the code. Under pytest, whose
+logging plugin installs root handlers, the package's handler steps back
+and messages are captured and shown only for a failing test. Tests check
+messages with pytest's `caplog` after setting `config.log_level`, which
+needs that plugin, and warnings with `pytest.warns`. Setting
 `config.log_level = 'DEBUG'` shows everything at once, without a restart.
 At maturity the default `'INFO'` shows the milestones and the provenance
 record without any setup. The core gains a handful of `DEBUG` lines;
