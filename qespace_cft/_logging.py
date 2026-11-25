@@ -6,7 +6,10 @@ message leave the package; a level name or number lets that level and above
 through; any other value raises ValueError at the next message.
 
 The package's handler on the ``qespace_cft`` logger prints the messages that
-pass the gate as ``module | level | message`` on the current stderr.
+pass the gate as ``module | level | message`` on the current stderr, but only
+while the root logger has no handler: once the user (or pytest's logging
+plugin) has configured logging, it steps back, and the messages go to their
+handlers alone, never twice.
 """
 
 import logging
@@ -65,8 +68,16 @@ class _StderrHandler(logging.StreamHandler):
         pass
 
 
+class _StepBack(logging.Filter):
+    """Lets a record through only while the root logger has no handler."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not logging.getLogger().handlers
+
+
 # The package logger passes every level on, so that the gate alone decides.
 _handler = _StderrHandler()
+_handler.addFilter(_StepBack())
 _handler.setFormatter(logging.Formatter("%(name)s | %(levelname)s | %(message)s"))
 _package_logger = logging.getLogger(_PACKAGE)
 _package_logger.addHandler(_handler)

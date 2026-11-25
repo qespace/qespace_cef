@@ -5,6 +5,7 @@ leave the package, a level lets that level and above through. The messages
 used here are Ion's own, all at DEBUG.
 """
 
+import contextlib
 import io
 import logging
 
@@ -24,17 +25,31 @@ def log_level(monkeypatch):
     return set_level
 
 
-@pytest.fixture
-def user_logging(monkeypatch):
+@contextlib.contextmanager
+def _root_handlers(handlers, level=logging.WARNING):
+    """The root logger with only ``handlers`` at ``level``, for the body of a test.
+
+    pytest's logging plugin adds its own root handlers when a test's call
+    begins, after the fixtures, so this must run inside the test body.
+    """
+    root = logging.getLogger()
+    saved = root.handlers[:], root.level
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    try:
+        yield
+    finally:
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+
+
+def _user_logging():
     """The user's logging.basicConfig(level='INFO'): one root handler, root at INFO.
 
-    Replaces pytest's own root handlers for one test; returns the handler's stream.
+    Returns the context manager and the handler's stream.
     """
     stream = io.StringIO()
-    handler = logging.StreamHandler(stream)
-    monkeypatch.setattr(logging.root, "handlers", [handler])
-    monkeypatch.setattr(logging.root, "level", logging.INFO)
-    return stream
+    return _root_handlers([logging.StreamHandler(stream)], logging.INFO), stream
 
 
 def _ion(shape=()):
@@ -100,18 +115,13 @@ def test_invalid_level_raises_at_the_next_message(log_level, level):
 # --- with the user's own logging ---------------------------------------------------
 
 
-def test_user_logging_none_prints_nothing_anywhere(log_level, user_logging, capsys):
+def test_user_logging_none_prints_nothing_anywhere(log_level, capsys):
     """basicConfig(level='INFO') and None: no DEBUG line, neither ours nor the user's (review)."""
     log_level(None)
-    _ion().energies
-    assert user_logging.getvalue() == "" and capsys.readouterr().err == ""
-
-
-def test_user_logging_debug_reaches_the_user(log_level, user_logging, capsys):
-    """basicConfig(level='INFO') and 'DEBUG': the user's handler gets each message."""
-    log_level("DEBUG")
-    _ion().energies
-    assert len(user_logging.getvalue().splitlines()) == 2
+    user_logging, stream = _user_logging()
+    with user_logging:
+        _ion().energies
+    assert stream.getvalue() == "" and capsys.readouterr().err == ""
 
 
 # --- the messages of Ion (ADR-0009: DEBUG, once per first computation) -------------
@@ -155,3 +165,42 @@ def test_odd_rank_warning_still_shown_with_log_level_none(log_level, capsys):
     with pytest.warns(UserWarning, match="odd rank"):
         cft.CrystalFieldParameters({(1, 0): 0.1})
     assert capsys.readouterr().err == ""
+
+
+# --- the package's handler steps back when logging is configured -------------------
+
+
+def test_without_logging_configured_our_handler_prints(log_level, capsys):
+    """No root handler (the user hasn't configured logging): 'DEBUG' prints our lines."""
+    log_level("DEBUG")
+    with _root_handlers([]):
+        _ion().energies
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    assert lines[0] == "qespace_cft.ion | DEBUG | built Ion of Ce: J = 2.5, 1 points of shape ()"
+
+
+def test_without_logging_configured_none_prints_nothing(log_level, capsys):
+    log_level(None)
+    with _root_handlers([]):
+        _ion().energies
+    assert capsys.readouterr().err == ""
+
+
+def test_user_logging_debug_one_line_per_message(log_level, capsys):
+    """basicConfig(level='INFO') and 'DEBUG': each message once, by the user's handler."""
+    log_level("DEBUG")
+    user_logging, stream = _user_logging()
+    with user_logging:
+        _ion().energies
+    assert len(stream.getvalue().splitlines()) == 2
+    assert capsys.readouterr().err == ""
+
+
+def test_under_pytest_our_handler_steps_back(log_level, capsys, caplog):
+    """pytest's logging plugin installs root handlers: our handler prints nothing, caplog records."""
+    assert logging.root.handlers  # the case the test is about
+    log_level("DEBUG")
+    _ion().energies
+    assert capsys.readouterr().err == ""
+    assert len(_ion_messages(caplog)) == 2
