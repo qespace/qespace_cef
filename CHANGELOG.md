@@ -18,6 +18,13 @@
   point_group='C1')` (v1 `CEFpars`), with `(l, m)` keys, array values that
   broadcast to a loop shape, and `parameters.allowed(point_group)`. Values
   equal v1's.
+- `qespace_cft` gets `Ion(ion_data, parameters, Bxyz)` (v1 `CEFion`), for
+  any loop shape, immutable, with `hamiltonian`, and computed on first
+  access: `energies`, `eigenvectors` (kets as columns), `excitation_energies`
+  `[..., i, f] = E_f − E_i`, `Jxyz`, `magnetic_moment`; `basis_labels`,
+  `get_degeneracies()`, `summary()`. Its Zeeman term is `+gJ μB J·B` and
+  the moment `−gJ μB J` (CONV-0006), the opposite of v1 (AUDIT P21): v2 in
+  a field B equals v1 at −B, and v1 keeps its sign until 2.0.
 - **Breaking:** `susceptibility(method='perturbation')` of an ion solved in
   a field gives the zero-field susceptibility (CONV-0013): free Ce³⁺ solved
   at 10 T gave χ_zz = 1.485 instead of the Curie value 0.720 μB/T at 2 K
