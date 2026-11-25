@@ -1,5 +1,8 @@
 r"""The ion in its crystal field and a magnetic field (ADR-0005: v1's ``CEFion``)."""
 
+import logging
+import time
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
@@ -10,6 +13,8 @@ from .operators import J_x, J_y, J_z, stevens_operator
 from .parameters import CrystalFieldParameters
 
 __all__ = ["Ion"]
+
+_log = logging.getLogger(__name__)  # ADR-0009: DEBUG once per first computation
 
 
 def _read_only(array: np.ndarray) -> np.ndarray:
@@ -98,6 +103,13 @@ class Ion:
         object.__setattr__(self, "Bxyz", _read_only(B))
         object.__setattr__(self, "shape", shape)
         object.__setattr__(self, "_cache", {})
+        _log.debug(
+            "built Ion of %s: J = %s, %d points of shape %s",
+            ion_data.name,
+            ion_data.J,
+            int(np.prod(shape, dtype=np.int64)),
+            shape,
+        )
 
     def __setattr__(self, attribute, value):
         raise AttributeError(f"Ion is immutable; cannot set {attribute!r}.")
@@ -144,8 +156,15 @@ class Ion:
         n = H.shape[-1]
         # Solve H minus its mean and add the mean back: the eigensolver's error
         # scales with the spread of the energies, not with a shift (CONV-0015).
+        start = time.perf_counter()
         mean = np.trace(H, axis1=-2, axis2=-1).real / n
         values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+        _log.debug(
+            "solved %d Hamiltonians of size %d in %.3g s",
+            int(np.prod(self.shape, dtype=np.int64)),
+            n,
+            time.perf_counter() - start,
+        )
         return _read_only(values + mean[..., np.newaxis]), _read_only(vectors)
 
     @property
@@ -193,7 +212,9 @@ class Ion:
         def build():
             U = self.eigenvectors[..., np.newaxis, :, :]  # S + (1, 2J+1, 2J+1)
             U_dagger = np.conj(np.swapaxes(U, -1, -2))
-            return _read_only(U_dagger @ (self._J_free() @ U))  # S + (3, 2J+1, 2J+1)
+            Jxyz = _read_only(U_dagger @ (self._J_free() @ U))  # S + (3, 2J+1, 2J+1)
+            _log.debug("built Jxyz of shape %s: %.3g MB", Jxyz.shape, Jxyz.nbytes / 1e6)
+            return Jxyz
 
         return self._cached("Jxyz", build)
 

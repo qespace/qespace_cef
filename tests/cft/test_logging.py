@@ -88,3 +88,62 @@ def test_unknown_level_name_raises(log_level):
     log_level("LOUD")
     with pytest.raises(ValueError):
         PROBE.debug("probe")
+
+
+# --- the messages of Ion (ADR-0009: DEBUG, once per first computation) -----------
+
+
+def _ion(shape=()):
+    import numpy as np
+
+    B20 = 0.5 * np.ones(shape)  # meV, test value
+    return cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters({(2, 0): B20, (4, 4): 0.1}))
+
+
+def _ion_messages(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "qespace_cft.ion"]
+
+
+def test_ion_messages_once_each(caplog):
+    """Building, solving and Jxyz each log one DEBUG line from qespace_cft.ion; nothing per point."""
+    ion = _ion((3, 4))
+    ion.energies
+    ion.Jxyz
+    messages = _ion_messages(caplog)
+    assert len(messages) == 3
+    assert messages[0] == "built Ion of Ce: J = 2.5, 12 points of shape (3, 4)"
+    assert messages[1].startswith("solved 12 Hamiltonians of size 6 in ")
+    assert messages[2].startswith("built Jxyz of shape (3, 4, 3, 6, 6): ") and messages[2].endswith(
+        " MB"
+    )
+    assert {r.levelname for r in caplog.records if r.name == "qespace_cft.ion"} == {"DEBUG"}
+
+
+def test_second_access_logs_nothing(caplog):
+    ion = _ion()
+    ion.energies
+    ion.Jxyz
+    caplog.clear()
+    ion.energies, ion.eigenvectors, ion.Jxyz, ion.magnetic_moment, ion.hamiltonian
+    assert _ion_messages(caplog) == []
+
+
+def test_reading_energies_does_not_log_jxyz(caplog):
+    ion = _ion()
+    ion.energies
+    assert not any(m.startswith("built Jxyz") for m in _ion_messages(caplog))
+
+
+def test_ion_messages_printed_with_debug(monkeypatch, capsys):
+    monkeypatch.setattr(cft.config, "log_level", "DEBUG")
+    _ion().energies
+    lines = capsys.readouterr().err.splitlines()
+    assert [line.split(" | ")[:2] for line in lines] == [["qespace_cft.ion", "DEBUG"]] * 2
+
+
+def test_odd_rank_warning_still_shown_with_log_level_none(monkeypatch, capsys):
+    """Warnings are not logging: the odd-rank UserWarning shows with log_level None."""
+    monkeypatch.setattr(cft.config, "log_level", None)
+    with pytest.warns(UserWarning, match="odd rank"):
+        cft.CrystalFieldParameters({(1, 0): 0.1})
+    assert capsys.readouterr().err == ""
