@@ -1,7 +1,7 @@
 ---
 id: ADR-0009
 title: Logging and warnings
-status: draft
+status: accept
 date: 2026-11-25
 supersedes:
 superseded_by:
