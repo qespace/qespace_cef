@@ -150,8 +150,8 @@ holds for subagents and worktrees.
    2. convert numpy scalars with `float()` before `Fraction`;
    3. keep numpy scalar reprs (`np.float64(1.0)`) out of strings and labels;
    4. no APIs removed in numpy 2 (`np.float_`, `np.product`, `np.in1d`, ...).
-8. Pure computations don't print or log. Warnings and logging happen at the
-   edges (file I/O, fits, calls into outside libraries).
+8. Numerical kernels don't print or log. Public entry points warn and log
+   once per call, as ADR-0009 says.
 
 ## 6. Tests
 
