@@ -1,6 +1,5 @@
 r"""The ion in its crystal field and a magnetic field (ADR-0005: v1's ``CEFion``)."""
 
-import logging
 import time
 
 import numpy as np
@@ -8,13 +7,14 @@ from numpy.typing import ArrayLike, NDArray
 
 from . import config
 from . import constants as C
+from ._logging import get_logger
 from .ion_data import IonData
 from .operators import J_x, J_y, J_z, stevens_operator
 from .parameters import CrystalFieldParameters
 
 __all__ = ["Ion"]
 
-_log = logging.getLogger(__name__)  # ADR-0009: DEBUG once per first computation
+_log = get_logger(__name__)  # ADR-0009: DEBUG once per first computation
 
 
 def _read_only(array: np.ndarray) -> np.ndarray:
