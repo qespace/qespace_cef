@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- `qespace_cft` logs, as a trial of the draft ADR-0009:
+  `config.log_level` (default `None`, nothing printed) prints the package's
+  messages at that level and above as `module | level | message` on
+  stderr; they also reach the root logger. `Ion` logs at `DEBUG`, once per
+  first computation: building, solving (the time), `Jxyz` (its size).
 - New package `qespace_cft` next to `qespace_cef` in the same
   distribution, the start of v2 (ADR-0005), used as
   `import qespace_cft as cft`. So far: `constants` (`mu_B`, `k_B`,
