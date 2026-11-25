@@ -167,12 +167,13 @@ from CONV-0006 and v1 doesn't (AUDIT P21): v2 at B equals v1 at −B.
 |---|---|---|
 | `__init__.py` | Imports `config`, `constants`, `operators`, `parameters` and the classes `IonData`, `CrystalFieldParameters`, `Ion` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
 | `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
-| `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, read at call time | – |
+| `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, and `log_level = None` (which messages leave the package: `None` none, a level name or number that level and above), read at call time | – |
+| `_logging.py` | Private (draft ADR-0009, on trial): `get_logger(name)` gives each module its logger with the gate, a filter reading `config.log_level` at every message (`ValueError` for an invalid value); the package's handler on the `qespace_cft` logger (at `DEBUG`), printing `module \| level \| message` on the current stderr only while the root logger has no handler, so it steps back once the user or pytest has configured logging | `config` |
 | `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½ | numpy |
 | `tables.py` | Private (ADR-0006): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
 | `ion_data.py` | `IonData(name)` (v1 `Ion`): `name`, `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor_coefficients` (read-only), `form_factor(Qnorm)` (dipole, v1's formula); immutable; `ValueError` for an unknown ion | `tables`, numpy |
 | `parameters.py` | `CrystalFieldParameters(values, notation='stevens', units='meV', point_group='C1')` (v1 `CEFpars`): `values`, a read-only mapping of `(l, m)` to read-only arrays in meV; `shape`, the loop shape S_p (ADR-0007); `notation`; `point_group` (Schoenflies). Stevens only (ADR-0008), an odd rank warns; immutable. `allowed(point_group)`, the allowed (l, m) | `constants`, `operators`, `tables`, numpy |
-| `ion.py` | `Ion(ion_data, parameters, Bxyz=(0, 0, 0))` (v1 `CEFion`), loop shape S = broadcast(S_p, S_f) (ADR-0007), immutable; each array computed on first access, cached, read-only (ADR-0005): `hamiltonian` S + (2J+1, 2J+1), Σ B_lm O_lm + gJ μB J·B (CONV-0006); `energies`, `eigenvectors` (kets as columns, CONV-0002), from one batched `eigh` of H minus its mean; `excitation_energies` [..., i, f] = E_f − E_i (CONV-0014); `Jxyz` = U† J U, built only when read; `magnetic_moment` −gJ⟨n\|J\|n⟩; `basis_labels`; `get_degeneracies()` and `summary()` for a single point (CONV-0015, CONV-0011) | `config`, `constants`, `ion_data`, `operators`, `parameters`, numpy |
+| `ion.py` | `Ion(ion_data, parameters, Bxyz=(0, 0, 0))` (v1 `CEFion`), loop shape S = broadcast(S_p, S_f) (ADR-0007), immutable; each array computed on first access, cached, read-only (ADR-0005): `hamiltonian` S + (2J+1, 2J+1), Σ B_lm O_lm + gJ μB J·B (CONV-0006); `energies`, `eigenvectors` (kets as columns, CONV-0002), from one batched `eigh` of H minus its mean; `excitation_energies` [..., i, f] = E_f − E_i (CONV-0014); `Jxyz` = U† J U, built only when read; `magnetic_moment` −gJ⟨n\|J\|n⟩; `basis_labels`; `get_degeneracies()` and `summary()` for a single point (CONV-0015, CONV-0011); `DEBUG` messages of the logger `qespace_cft.ion` once per first computation: building, solving (the time), `Jxyz` (its size) | `config`, `constants`, `ion_data`, `operators`, `parameters`, numpy |
 
 Each module lists its public names in `__all__` (ADR-0006, rule 10).
 
@@ -203,6 +204,15 @@ tests/cft/
                         states in their level), Hellmann–Feynman;
                         immutability, read-only, cached, Jxyz built only
                         when read (by memory)
+  test_logging.py       the trial of ADR-0009: log_level None lets no
+                        message out (stderr, caplog, a user's handler); a
+                        level name or number lets that level and above
+                        through; a change acts at the next message; an
+                        invalid value raises; our handler prints without
+                        root handlers and steps back with them (a user's
+                        basicConfig: one line per message; pytest); Ion's
+                        three messages once each, nothing on a second
+                        access; warnings still shown
 ```
 
 The v2 tests import v1 only to compare with it.
