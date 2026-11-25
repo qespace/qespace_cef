@@ -17,10 +17,11 @@ E_floor = 1.0
 ``rtol * E_floor``, e.g. for a Hamiltonian H = 0."""
 
 log_level = None
-"""What the package prints itself (ADR-0009): ``None`` prints nothing; a level
-name, ``'DEBUG'``, ``'INFO'``, ``'WARNING'``, ``'ERROR'`` or ``'CRITICAL'``,
-prints the messages of that level and above, as
-``module | level | message`` on stderr. Read at every message, so a change
-acts at once. The messages also pass on to the root logger, so a user who
-configures logging themselves sees them there and sets ``None`` here to
-avoid every line twice. Warnings (``warnings.warn``) are not affected."""
+"""Which log messages leave the package (ADR-0009), read at every message, so a
+change acts at once: ``None`` lets none out, to no handler at all; a level
+name (``'DEBUG'``, ``'INFO'``, ``'WARNING'``, ``'ERROR'``, ``'CRITICAL'``) or
+number lets that level and above through; any other value raises ValueError
+at the next message. While logging is not configured (the root logger has no
+handler) the package prints them as ``module | level | message`` on stderr;
+once the user has configured logging, they go to the user's handlers alone.
+Warnings (``warnings.warn``) are not affected."""

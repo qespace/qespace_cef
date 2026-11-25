@@ -165,9 +165,10 @@ from CONV-0006 and v1 doesn't (AUDIT P21): v2 at B equals v1 at −B.
 
 | Module | Contents | Depends on |
 |---|---|---|
-| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters` and the classes `IonData`, `CrystalFieldParameters`, `Ion` explicitly and lists them in `__all__`; attaches the package's log handler (draft ADR-0009, on trial): `module | level | message` on the current stderr, filtered by `config.log_level` at every message, the `qespace_cft` logger at `DEBUG`, its records passed on to the root logger; `__version__` read from the distribution, still `qespace_cef` | all below |
+| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters` and the classes `IonData`, `CrystalFieldParameters`, `Ion` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
 | `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
-| `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, and `log_level = None` (what the package prints: `None` nothing, a level name that level and above; not yet in `__all__`), read at call time | – |
+| `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, and `log_level = None` (which messages leave the package: `None` none, a level name or number that level and above), read at call time | – |
+| `_logging.py` | Private (draft ADR-0009, on trial): `get_logger(name)` gives each module its logger with the gate, a filter reading `config.log_level` at every message (`ValueError` for an invalid value); the package's handler on the `qespace_cft` logger (at `DEBUG`), printing `module \| level \| message` on the current stderr only while the root logger has no handler, so it steps back once the user or pytest has configured logging | `config` |
 | `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½ | numpy |
 | `tables.py` | Private (ADR-0006): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
 | `ion_data.py` | `IonData(name)` (v1 `Ion`): `name`, `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor_coefficients` (read-only), `form_factor(Qnorm)` (dipole, v1's formula); immutable; `ValueError` for an unknown ion | `tables`, numpy |
@@ -203,12 +204,15 @@ tests/cft/
                         states in their level), Hellmann–Feynman;
                         immutability, read-only, cached, Jxyz built only
                         when read (by memory)
-  test_logging.py       the trial of ADR-0009: log_level None prints
-                        nothing while caplog records; a level name prints
-                        that level and above with the module; a change acts
-                        at the next message; one or two lines with a user's
-                        root handler; Ion's three messages once each,
-                        nothing on a second access; warnings still shown
+  test_logging.py       the trial of ADR-0009: log_level None lets no
+                        message out (stderr, caplog, a user's handler); a
+                        level name or number lets that level and above
+                        through; a change acts at the next message; an
+                        invalid value raises; our handler prints without
+                        root handlers and steps back with them (a user's
+                        basicConfig: one line per message; pytest); Ion's
+                        three messages once each, nothing on a second
+                        access; warnings still shown
 ```
 
 The v2 tests import v1 only to compare with it.
