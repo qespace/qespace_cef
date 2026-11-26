@@ -1,8 +1,7 @@
-"""Tests of ``qespace_cft.Ion``.
+"""Tests of ``qespace_cft.Ion``, at zero field, for one or N parameter sets (ADR-0010, ADR-0011).
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
-has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
-compared with v1 at -B.
+v1 (``qespace_cef``) is imported only to compare (ADR-0005). The tests that
+need a field are in test_observables.py (energies_in_field).
 """
 
 import numpy as np
@@ -31,7 +30,6 @@ CASES = [
     ("Er", {(2, 0): -0.02, (2, 2): 0.01, (4, 0): 1e-4, (4, 3): 3e-4, (6, 6): 1e-6}),
     ("Yb", {(2, 0): 0.4, (4, 0): 0.02, (4, 3): 0.1}),
 ]
-FIELDS = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.3, -0.5, 2.0), (5.0, 0.0, 0.0)]  # T
 
 
 def _label(l, m):  # noqa: E741
@@ -50,8 +48,8 @@ def _table(pars):
     )
 
 
-def _ion(name, pars, Bxyz=(0.0, 0.0, 0.0)):
-    return cft.Ion(cft.IonData(name), _table(pars), Bxyz)
+def _ion(name, pars):
+    return cft.Ion(cft.IonData(name), _table(pars))
 
 
 def _v1(name, pars, field=(0.0, 0.0, 0.0)):
@@ -63,51 +61,52 @@ def _v1(name, pars, field=(0.0, 0.0, 0.0)):
 # --- the Hamiltonian --------------------------------------------------------
 
 
-@pytest.mark.parametrize("Bxyz", FIELDS)
 @pytest.mark.parametrize(("name", "pars"), CASES)
-def test_hamiltonian_equals_v1_at_minus_B(name, pars, Bxyz):
-    """H(B) equals v1's H(-B): the same CEF, the Zeeman sign of CONV-0006 (P21); in zero field equal.
-
-    To 1e-14 of the largest element; measured: at most a few ulp.
-    """
-    H = _ion(name, pars, Bxyz).hamiltonian
-    H_v1 = _v1(name, pars, -np.asarray(Bxyz)).hamiltonian
+def test_hamiltonian_equals_v1(name, pars):
+    """In zero field H equals v1's, to 1e-14 of the largest element; Hermitian."""
+    H = _ion(name, pars).hamiltonian
+    H_v1 = _v1(name, pars).hamiltonian
     assert H.shape == H_v1.shape
     assert np.abs(H - H_v1).max() <= 1e-14 * np.abs(H_v1).max()
-
-
-@pytest.mark.parametrize(("name", "pars"), CASES)
-def test_hamiltonian_hermitian(name, pars):
-    H = _ion(name, pars, (0.3, -0.5, 2.0)).hamiltonian
     assert np.allclose(H, H.conj().T, rtol=0, atol=1e-14 * np.abs(H).max())
 
 
-def _grid():
-    """3 parameter sets and fields of loop shape (4, 1): S = (4, 3), point [j, i]."""
-    B20 = np.array([0.3, 0.5, -0.2])  # meV
-    pars = {(2, 0): B20, (4, 0): 0.01, (4, 4): np.array([0.05, 0.1, 0.0]), (6, 6): 1e-4}
-    fields = np.array(FIELDS)[:, None, :]  # (4, 1, 3)
-    return pars, fields
+def _sets(name, pars, n=4):
+    """n sets: the parameters of one case scaled by 0.5 ... 1.5, one row each."""
+    scale = np.linspace(0.5, 1.5, n)
+    return {lm: v * scale for lm, v in pars.items()}, [
+        {lm: v * f for lm, v in pars.items()} for f in scale
+    ]
 
 
-def test_grid_shape():
-    pars, fields = _grid()
-    ion = _ion("Ce", pars, fields)
-    assert ion.shape == (4, 3) and ion.hamiltonian.shape == (4, 3, 6, 6)
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_n_sets_equal_v1_and_a_loop(name, pars):
+    """N = 4 sets: H, energies and level projectors of each set equal v1's and the single-set Ion's."""
+    table, singles = _sets(name, pars)
+    ion = _ion(name, table)
+    n = int(2 * ion.ion_data.J + 1)
+    assert ion.hamiltonian.shape == (4, n, n) and ion.energies.shape == (4, n)
+    assert ion.eigenvectors.shape == (4, n, n) and ion.Jxyz.shape == (4, 3, n, n)
+    for k, single in enumerate(singles):
+        one, old = _ion(name, single), _v1(name, single)
+        assert np.array_equal(ion.hamiltonian[k], one.hamiltonian)
+        assert (
+            np.abs(ion.hamiltonian[k] - old.hamiltonian).max()
+            <= 1e-14 * np.abs(old.hamiltonian).max()
+        )
+        E = ion.energies[k]
+        assert np.abs(E - old.energies).max() <= 1e-12 * max(np.ptp(E), 1.0)
+        assert np.abs(E - one.energies).max() <= 1e-12 * max(np.ptp(E), 1.0)
+        for s in _level_slices(E):
+            P = ion.eigenvectors[k][:, s] @ ion.eigenvectors[k][:, s].conj().T
+            P_v1 = old.eigenvectors[s].T @ old.eigenvectors[s].conj()
+            assert np.abs(P - P_v1).max() <= 1e-9
 
 
-def _point(pars, fields, i, j):
-    """Set i in field j of the grid, which the grid holds at [j, i]."""
-    return {lm: np.broadcast_to(v, (3,))[i] for lm, v in pars.items()}, fields[j, 0]
-
-
-def test_grid_hamiltonian_equals_loop():
-    """A grid equals a loop over its single points, bit for bit (ADR-0007)."""
-    pars, fields = _grid()
-    H = _ion("Ce", pars, fields).hamiltonian
-    for i in range(3):
-        for j in range(4):
-            assert np.array_equal(H[j, i], _ion("Ce", *_point(pars, fields, i, j)).hamiltonian)
+def test_one_set_of_length_one_keeps_its_axis():
+    """values (1, K) give a set axis of length 1 (ADR-0011, rule 4)."""
+    ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [[1.0]]))
+    assert ion.energies.shape == (1, 6) and ion.hamiltonian.shape == (1, 6, 6)
 
 
 # --- inputs and immutability -------------------------------------------------
@@ -125,36 +124,19 @@ def test_wrong_input_types_raise(wrong):
         cft.Ion(**args)
 
 
-@pytest.mark.parametrize(
-    "Bxyz", [1.0, [1.0, 0.0], [[0.0, 0.0]], [0.0, np.nan, 0.0], [np.inf, 0, 0], np.zeros((5, 3))]
-)
-def test_bad_field_raises(Bxyz):
-    """A field needs 3 finite components on its last axis and a loop shape that broadcasts."""
-    pars = cft.CrystalFieldParameters([(2, 0)], np.ones((4, 1)))  # 4 sets
-    with pytest.raises(ValueError):
-        cft.Ion(cft.IonData("Ce"), pars, Bxyz)
-
-
-@pytest.mark.parametrize(
-    "attribute", ["ion_data", "parameters", "Bxyz", "shape", "hamiltonian", "new"]
-)
+@pytest.mark.parametrize("attribute", ["ion_data", "parameters", "hamiltonian", "energies", "new"])
 def test_ion_is_immutable(attribute):
-    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    ion = _ion(*CASES[0])
     with pytest.raises(AttributeError):
         setattr(ion, attribute, 1.0)
     with pytest.raises(AttributeError):
         delattr(ion, attribute)
 
 
-def test_arrays_are_read_only():
-    """Bxyz and the Hamiltonian cannot be written; a later change of the caller's field changes nothing."""
-    field = np.array([0.0, 0.0, 1.0])
-    ion = _ion(*CASES[0], field)
-    field[2] = 99.0
-    assert ion.Bxyz.tolist() == [0.0, 0.0, 1.0]
-    for array in (ion.Bxyz, ion.hamiltonian):
-        with pytest.raises(ValueError):
-            array[...] = 0.0
+def test_ion_takes_no_field():
+    """The field is a condition of the observables, not of the Ion (ADR-0010, ADR-0012)."""
+    with pytest.raises(TypeError):
+        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]), (0.0, 0.0, 1.0))
 
 
 # --- the eigensystem ----------------------------------------------------------
@@ -170,102 +152,45 @@ def _level_slices(E):
     return [slice(a, b) for a, b in zip(bounds[:-1], bounds[1:])]
 
 
-@pytest.mark.parametrize("Bxyz", FIELDS)
-@pytest.mark.parametrize(("name", "pars"), CASES)
-def test_energies_and_projectors_equal_v1(name, pars, Bxyz):
-    """Energies equal v1's at -B to 1e-12 of the spread; the projector on each level equals v1's.
-
-    v1's eigenvectors are rows (review M1), so its projector is V[s].T V[s]*; v2's
-    columns give U[:, s] U[:, s]^dagger. Projectors to 1e-9.
-    """
-    ion, old = _ion(name, pars, Bxyz), _v1(name, pars, -np.asarray(Bxyz))
-    E = ion.energies
-    scale = max(E[-1] - E[0], 1.0)
-    assert np.abs(E - old.energies).max() <= 1e-12 * scale
-    for s in _level_slices(E):
-        P = ion.eigenvectors[:, s] @ ion.eigenvectors[:, s].conj().T
-        P_v1 = old.eigenvectors[s].T @ old.eigenvectors[s].conj()
-        assert np.abs(P - P_v1).max() <= 1e-9
-
-
 @pytest.mark.parametrize("B00", [0.0, 2.5])  # meV
 @pytest.mark.parametrize(("name", "pars"), CASES[:3])
 def test_conv_0014_energies_average_to_B00(name, pars, B00):
-    """The energies are the eigenvalues of H, not shifted: their mean is B00, in every field."""
-    ion = _ion(name, {**pars, (0, 0): B00}, (0.3, -0.5, 2.0))
+    """The energies are the eigenvalues of H, not shifted: their mean is B00."""
+    ion = _ion(name, {**pars, (0, 0): B00})
     assert np.mean(ion.energies) == pytest.approx(B00, abs=1e-12 * max(np.ptp(ion.energies), 1.0))
 
 
 def test_conv_0014_excitation_energies():
     """excitation_energies[..., i, f] = E_f - E_i: zero diagonal, antisymmetric."""
-    pars, fields = _grid()
-    ion = _ion("Ce", pars, fields)
+    table, _ = _sets(*CASES[1])
+    ion = _ion("Ce", table)
     eps, E = ion.excitation_energies, ion.energies
-    assert eps.shape == (4, 3, 6, 6)
+    assert eps.shape == (4, 6, 6)
     i, f = 1, 4
     assert np.array_equal(eps[..., i, f], E[..., f] - E[..., i])
     assert np.array_equal(eps, -np.swapaxes(eps, -1, -2))
     assert np.all(np.diagonal(eps, axis1=-2, axis2=-1) == 0)
 
 
-@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
-@pytest.mark.parametrize("B", [0.5, 3.0])  # T
-def test_conv_0014_and_0006_free_ion_in_a_field(name, B):
-    """Free ion, B along z: E_0 = -gJ muB J B (CONV-0014), its ground state has <J_z> = -J (CONV-0006)."""
-    ion = _ion(name, {}, (0.0, 0.0, B))
-    J, gJ = ion.ion_data.J, ion.ion_data.gJ
-    assert ion.energies[0] == pytest.approx(-gJ * MU_B * J * B, rel=1e-12)
-    assert ion.Jxyz[2, 0, 0].real == pytest.approx(-J, rel=1e-12)
-
-
-@pytest.mark.parametrize(("name", "pars"), CASES)
-def test_hellmann_feynman(name, pars):
-    """dE_n/dB_z = gJ muB <n|J_z|n> for the non-degenerate states in a field (CONV-0006 sign)."""
-    B, h = np.array([0.3, -0.5, 2.0]), 1e-5  # T
-    ion = _ion(name, pars, B)
-    dE = (_ion(name, pars, B + [0, 0, h]).energies - _ion(name, pars, B - [0, 0, h]).energies) / (
-        2 * h
-    )
-    expected = ion.ion_data.gJ * MU_B * np.diagonal(ion.Jxyz[2]).real
-    assert np.allclose(dE, expected, rtol=0, atol=1e-6 * np.abs(expected).max())
-
-
 @pytest.mark.parametrize(("name", "pars"), CASES)
 def test_conv_0002_eigenvectors_are_columns(name, pars):
     """U^dagger H U = diag(energies); an operator to the eigenbasis and back: U (U^dagger J U) U^dagger = J."""
-    ion = _ion(name, pars, (0.3, -0.5, 2.0))
+    table, _ = _sets(name, pars)
+    ion = _ion(name, table)  # 4 sets
     U, H = ion.eigenvectors, ion.hamiltonian
+    U_dagger = np.conj(np.swapaxes(U, -1, -2))
     scale = max(np.ptp(ion.energies), 1.0)
-    assert np.abs(U.conj().T @ H @ U - np.diag(ion.energies)).max() <= 1e-12 * scale
+    D = np.zeros_like(H)
+    D[..., np.arange(H.shape[-1]), np.arange(H.shape[-1])] = ion.energies
+    assert np.abs(U_dagger @ H @ U - D).max() <= 1e-12 * scale
     J = ion.ion_data.J
     J_free = np.array([cft.operators.J_x(J), cft.operators.J_y(J), cft.operators.J_z(J)])
-    assert np.abs(U @ ion.Jxyz @ U.conj().T - J_free).max() <= 1e-12 * max(J, 1.0)
-
-
-def test_grid_eigensystem_equals_loop():
-    """On a grid of S = (3, 4): energies, Jxyz diagonals and level projectors equal a loop over the points."""
-    pars, fields = _grid()
-    ion = _ion("Ce", pars, fields)
-    assert ion.energies.shape == (4, 3, 6) and ion.eigenvectors.shape == (4, 3, 6, 6)
-    assert ion.Jxyz.shape == (4, 3, 3, 6, 6)
-    for i in range(3):
-        for j in range(4):
-            point = _ion("Ce", *_point(pars, fields, i, j))
-            E = point.energies
-            assert np.abs(ion.energies[j, i] - E).max() <= 1e-12 * max(np.ptp(E), 1.0)
-            for s in _level_slices(E):
-                P = ion.eigenvectors[j, i][:, s] @ ion.eigenvectors[j, i][:, s].conj().T
-                P_point = point.eigenvectors[:, s] @ point.eigenvectors[:, s].conj().T
-                assert np.abs(P - P_point).max() <= 1e-9
-                # the trace of J over a level is basis independent
-                tr = np.trace(ion.Jxyz[j, i][:, s, s], axis1=-2, axis2=-1)
-                assert np.allclose(
-                    tr, np.trace(point.Jxyz[:, s, s], axis1=-2, axis2=-1), atol=1e-10
-                )
+    back = U[:, None] @ ion.Jxyz @ U_dagger[:, None]
+    assert np.abs(back - J_free).max() <= 1e-12 * max(J, 1.0)
 
 
 def test_eigensystem_read_only():
-    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    ion = _ion(*CASES[0])
     for array in (ion.energies, ion.eigenvectors, ion.excitation_energies, ion.Jxyz):
         with pytest.raises(ValueError):
             array[...] = 0
@@ -273,7 +198,7 @@ def test_eigensystem_read_only():
 
 def test_eigensystem_cached():
     """A second read returns the same cached array object."""
-    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    ion = _ion(*CASES[0])
     assert (
         ion.energies is ion.energies and ion.Jxyz is ion.Jxyz and ion.hamiltonian is ion.hamiltonian
     )
@@ -307,27 +232,10 @@ def test_jxyz_is_built_only_when_read():
 # --- moments and levels ---------------------------------------------------------
 
 
-@pytest.mark.parametrize(("name", "pars"), CASES[:3])
-def test_conv_0006_moment_along_a_large_field(name, pars):
-    """The ground-state moment along B approaches gJ J (muB) as the field grows (CONV-0006).
-
-    The moment is -gJ <J>, along B, not against it.
-    """
-    direction = np.array([0.3, -0.5, 1.0]) / np.linalg.norm([0.3, -0.5, 1.0])
-    along = []
-    for B in [10.0, 100.0, 1e3, 1e4, 1e5]:  # T; cubic Pr needs 1e5 T for 1e-4
-        ion = _ion(name, pars, B * direction)
-        along.append(ion.magnetic_moment[0] @ direction)
-    target = ion.ion_data.gJ * ion.ion_data.J
-    deviation = np.abs(np.array(along) - target) / target
-    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-4 and along[0] > 0
-
-
-@pytest.mark.parametrize("Bxyz", FIELDS)
 @pytest.mark.parametrize(("name", "pars"), CASES)
-def test_level_moments_and_degeneracies_equal_v1(name, pars, Bxyz):
-    """Per level, the summed moment is minus v1's at -B (v1's moment +gJ<J>, P21); levels equal v1's."""
-    ion, old = _ion(name, pars, Bxyz), _v1(name, pars, -np.asarray(Bxyz))
+def test_level_moments_and_degeneracies_equal_v1(name, pars):
+    """Per level, the summed moment is minus v1's (v1's moment +gJ<J>, P21); levels equal v1's."""
+    ion, old = _ion(name, pars), _v1(name, pars)
     levels = ion.get_degeneracies()
     assert [d for _, d in levels] == [d for _, d in old.get_degeneracies()]
     assert np.allclose(
@@ -350,10 +258,33 @@ def test_basis_labels_equal_v1():
         )
 
 
-def test_get_degeneracies_on_a_grid_raises():
-    pars, fields = _grid()
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_get_degeneracies_of_one_set(name, pars):
+    """With N sets, set_index picks one; the result equals the single-set Ion's (ADR-0012)."""
+    table, singles = _sets(name, pars)
+    ion = _ion(name, table)
+    for k, single in enumerate(singles):
+        one = _ion(name, single).get_degeneracies()
+        mine = ion.get_degeneracies(set_index=k)
+        assert [d for _, d in mine] == [d for _, d in one]
+        assert np.allclose([e for e, _ in mine], [e for e, _ in one], rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("set_index", [None, 4, -1, 1.0, True, "0"])
+def test_set_index_required_and_checked_with_n_sets(set_index):
+    ion = _ion("Ce", _sets(*CASES[0])[0])  # 4 sets
     with pytest.raises(ValueError):
-        _ion("Ce", pars, fields).get_degeneracies()
+        ion.get_degeneracies(set_index=set_index)
+    with pytest.raises(ValueError):
+        ion.summary(set_index=set_index)
+
+
+def test_set_index_not_allowed_for_one_set():
+    ion = _ion(*CASES[0])
+    with pytest.raises(ValueError):
+        ion.get_degeneracies(set_index=0)
+    with pytest.raises(ValueError):
+        ion.summary(set_index=0)
 
 
 KRAMERS_IONS = ["Ce", "Nd", "Sm", "Dy", "Er", "Yb"]
@@ -395,12 +326,12 @@ def test_conv_0015_tolerance_read_from_config_at_call_time(monkeypatch):
 
 # --- summary: the canonical basis of CONV-0011 ---------------------------------
 
-CANONICAL_CASES = [  # (ion, parameters in meV, field in T), test values
-    ("Ce", {(2, 0): 0.5, (4, 0): 0.01, (4, 4): 0.1}, (0, 0, 0)),  # Kramers doublets
-    ("Ce", CASES[1][1], (0, 0, 0)),
-    ("Nd", {(4, 0): 0.01, (4, 4): 0.05, (6, 0): 1e-4, (6, 4): -21e-4}, (0, 0, 0)),  # quartets
-    ("Pr", {(2, 0): 0.3, (4, 0): 0.01, (4, 4): 0.05}, (0, 0, 0)),  # non-Kramers doublets
-    ("Er", CASES[4][1], (0.1, 0.2, 0.3)),  # a field: no degeneracy
+CANONICAL_CASES = [  # (ion, parameters in meV), test values; the Ion is at zero field
+    ("Ce", {(2, 0): 0.5, (4, 0): 0.01, (4, 4): 0.1}),  # Kramers doublets
+    ("Ce", CASES[1][1]),
+    ("Nd", {(4, 0): 0.01, (4, 4): 0.05, (6, 0): 1e-4, (6, 4): -21e-4}),  # quartets
+    ("Pr", {(2, 0): 0.3, (4, 0): 0.01, (4, 4): 0.05}),  # non-Kramers doublets
+    ("Er", CASES[4][1]),  # Kramers doublets, low symmetry
 ]
 
 
@@ -433,11 +364,11 @@ def _time_reversed(v, J):
     return out
 
 
-@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES)
-def test_conv_0011_printed_basis_equals_v1(name, pars, field):
+@pytest.mark.parametrize(("name", "pars"), CANONICAL_CASES)
+def test_conv_0011_printed_basis_equals_v1(name, pars):
     """The printed canonical basis equals v1's (at -B), which v1 tests for invariance
     under a rotation inside each level; numerically, at precision 12."""
-    ion, old = _ion(name, pars, field), _v1(name, pars, -np.asarray(field, float))
+    ion, old = _ion(name, pars), _v1(name, pars)
     labels = list(ion.basis_labels)
     mine = _printed_basis(ion.summary(precision=12), labels)
     theirs = _printed_basis(old.summary(precision=12), labels)
@@ -446,13 +377,13 @@ def test_conv_0011_printed_basis_equals_v1(name, pars, field):
         assert np.allclose(a, b, rtol=0, atol=1e-9)
 
 
-@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES)
-def test_conv_0011_jz_ascending_phases_and_level(name, pars, field):
+@pytest.mark.parametrize(("name", "pars"), CANONICAL_CASES)
+def test_conv_0011_jz_ascending_phases_and_level(name, pars):
     """<J_z> ascends in each level; the states with their own phase have their largest
     component real and positive; every printed state lies in its level (rules 1-3)."""
-    ion = _ion(name, pars, field)
+    ion = _ion(name, pars)
     J = ion.ion_data.J
-    kramers = J % 1 == 0.5 and not np.any(field)
+    kramers = J % 1 == 0.5
     start = 0
     for states in _printed_basis(ion.summary(precision=12), list(ion.basis_labels)):
         d = len(states)
@@ -466,10 +397,10 @@ def test_conv_0011_jz_ascending_phases_and_level(name, pars, field):
         start += d
 
 
-@pytest.mark.parametrize(("name", "pars", "field"), CANONICAL_CASES[:3])
-def test_conv_0011_kramers_partners_by_time_reversal(name, pars, field):
+@pytest.mark.parametrize(("name", "pars"), CANONICAL_CASES[:3])
+def test_conv_0011_kramers_partners_by_time_reversal(name, pars):
     """Kramers ion in zero field: the partner of each state with <J_z> < 0 is Theta of it."""
-    ion = _ion(name, pars, field)
+    ion = _ion(name, pars)
     J = ion.ion_data.J
     for states in _printed_basis(ion.summary(precision=12), list(ion.basis_labels)):
         d = len(states)
@@ -500,7 +431,8 @@ def test_summary_format_and_precision_zero():
     assert "ev_" not in ion.summary(show_eigenvectors=False)
 
 
-def test_summary_on_a_grid_raises():
-    pars, fields = _grid()
-    with pytest.raises(ValueError):
-        _ion("Ce", pars, fields).summary()
+def test_summary_of_one_set_equals_the_single_set_ion():
+    table, singles = _sets(*CASES[0])
+    ion = _ion("Ce", table)
+    for k, single in enumerate(singles):
+        assert ion.summary(set_index=k, precision=6) == _ion("Ce", single).summary(precision=6)
