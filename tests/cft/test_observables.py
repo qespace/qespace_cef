@@ -186,7 +186,7 @@ def test_conditions_of_different_row_lengths_raise():
     """
     with pytest.raises(ValueError, match="same length"):
         _read_conditions(temperature=([2.0, 5.0, 10.0], ()), Bxyz=(np.zeros((200, 3)), (3,)))
-    arrays, M = _read_conditions(temperature=(np.ones(200), ()), Bxyz=(np.zeros((200, 3)), (3,)))
-    assert M == 200
-    arrays, M = _read_conditions(temperature=(10.0, ()), Bxyz=((0.0, 0.0, 1.0), (3,)))
-    assert M is None
+    _, M, read = _read_conditions(temperature=(np.ones(200), ()), Bxyz=(np.zeros((200, 3)), (3,)))
+    assert M == 200 and read == {"temperature": "200 rows", "Bxyz": "200 rows"}
+    _, M, read = _read_conditions(temperature=(10.0, ()), Bxyz=((0.0, 0.0, 1.0), (3,)))
+    assert M is None and read == {"temperature": "one value", "Bxyz": "one value"}

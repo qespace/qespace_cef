@@ -82,14 +82,7 @@ class Ion:
         object.__setattr__(self, "ion_data", ion_data)
         object.__setattr__(self, "parameters", parameters)
         object.__setattr__(self, "_cache", {})
-        shape = self._sets
-        _log.debug(
-            "built Ion of %s: J = %s, %d points of shape %s",
-            ion_data.name,
-            ion_data.J,
-            int(np.prod(shape, dtype=np.int64)),
-            shape,
-        )
+        _log.debug("built Ion of %s: J = %s, %s", ion_data.name, ion_data.J, _sets_text(self._sets))
 
     @property
     def _sets(self) -> tuple[int, ...]:
@@ -149,8 +142,8 @@ class Ion:
         mean = np.trace(H, axis1=-2, axis2=-1).real / n
         values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
         _log.debug(
-            "solved %d Hamiltonians of size %d in %.3g s",
-            int(np.prod(self._sets, dtype=np.int64)),
+            "solved the Hamiltonians of %s, size %d, in %.3g s",
+            _sets_text(self._sets),
             n,
             time.perf_counter() - start,
         )
@@ -414,6 +407,11 @@ def _canonical_basis(states: np.ndarray, J: float, kramers: bool) -> np.ndarray:
         states[i] = _fix_phase(states[i])
         states[d - 1 - i] = _time_reversal(states[i])
     return states
+
+
+def _sets_text(sets: tuple) -> str:
+    """'one set' for no set axis, 'N sets' for a set axis of N (for log messages)."""
+    return "one set" if sets == () else f"{sets[0]} sets"
 
 
 def _levels(energies: np.ndarray) -> list[slice]:

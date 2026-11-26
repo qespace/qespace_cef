@@ -12,13 +12,16 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import constants as C
+from ._logging import get_logger
 from .ion import Ion
 from .operators import J_x, J_y, J_z
 
 __all__ = ["energies_in_field"]
 
+_log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
-def _read_conditions(**conditions) -> tuple[dict, int | None]:
+
+def _read_conditions(**conditions) -> tuple[dict, int | None, dict]:
     """Read conditions by the rule of ADR-0011.
 
     Each keyword is ``name=(value, core)``, ``core`` the shape of one value:
@@ -31,6 +34,9 @@ def _read_conditions(**conditions) -> tuple[dict, int | None]:
         Each condition as given, one value or rows.
     M : int or None
         The number of rows, None if every condition was one value.
+    read : dict of str to str
+        How each condition was read, ``'one value'`` or ``'M rows'``, for the
+        log message (ADR-0009).
 
     Raises
     ------
@@ -57,7 +63,8 @@ def _read_conditions(**conditions) -> tuple[dict, int | None]:
     if len(set(lengths.values())) > 1:
         rows = ", ".join(f"{name}: {m}" for name, m in lengths.items())
         raise ValueError(f"The conditions given as rows must have the same length, got {rows}.")
-    return arrays, next(iter(lengths.values()), None)
+    read = {name: f"{lengths[name]} rows" if name in lengths else "one value" for name in arrays}
+    return arrays, next(iter(lengths.values()), None), read
 
 
 def energies_in_field(ion: Ion, Bxyz: ArrayLike) -> NDArray[np.float64]:
@@ -97,7 +104,7 @@ def energies_in_field(ion: Ion, Bxyz: ArrayLike) -> NDArray[np.float64]:
     """
     if not isinstance(ion, Ion):
         raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
-    arrays, M = _read_conditions(Bxyz=(Bxyz, (3,)))
+    arrays, M, read = _read_conditions(Bxyz=(Bxyz, (3,)))
     B = arrays["Bxyz"]
     J = ion.ion_data.J
     n = int(2 * J + 1)
@@ -110,4 +117,10 @@ def energies_in_field(ion: Ion, Bxyz: ArrayLike) -> NDArray[np.float64]:
         mean = mean[..., np.newaxis]
     # Solve H minus its mean and add it back, as the Ion does (CONV-0015).
     values = np.linalg.eigvalsh(H0 + zeeman - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+    _log.debug(
+        "energies_in_field: %s, %s; Bxyz %s",
+        "one set" if ion.parameters.values.ndim == 1 else f"{ion.parameters.values.shape[0]} sets",
+        "no rows" if M is None else f"{M} rows",
+        read["Bxyz"],
+    )
     return values + mean[..., np.newaxis]

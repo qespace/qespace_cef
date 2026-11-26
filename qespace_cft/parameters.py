@@ -7,12 +7,15 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from . import constants as C
+from ._logging import get_logger
 from .operators import _STEVENS
 from .tables import _ALLOWED, _point_group
 
 __all__ = ["CrystalFieldParameters", "allowed"]
 
 _UNITS = {"meV": 1.0, "K": C.k_B, "invcm": C.invcm2meV}  # meV per unit
+
+_log = get_logger(__name__)  # ADR-0009: DEBUG once per table built
 
 
 def _key(key) -> tuple[int, int]:
@@ -133,6 +136,12 @@ class CrystalFieldParameters:
 
     def _set(self, indices, values_meV, notation, point_group):
         values_meV = np.array(values_meV, dtype=float)
+        _log.debug(
+            "parameters: %d indices, %s, point group %s",
+            len(indices),
+            "one set" if values_meV.ndim == 1 else f"{values_meV.shape[0]} sets",
+            point_group,
+        )
         values_meV.flags.writeable = False
         object.__setattr__(self, "indices", indices)
         object.__setattr__(self, "values", values_meV)
