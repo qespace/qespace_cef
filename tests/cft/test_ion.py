@@ -38,8 +38,20 @@ def _label(l, m):  # noqa: E741
     return f"B{l}{m}" if m >= 0 else f"B{l}m{-m}"
 
 
+def _table(pars):
+    """{(l, m): value} as CrystalFieldParameters: one set, or N sets if a value is an array (N,)."""
+    indices = list(pars)
+    columns = [np.ravel(v) for v in pars.values()]
+    if all(c.size == 1 for c in columns):
+        return cft.CrystalFieldParameters(indices, [float(c[0]) for c in columns])
+    n = max(c.size for c in columns)
+    return cft.CrystalFieldParameters(
+        indices, np.column_stack([np.broadcast_to(c, (n,)) for c in columns])
+    )
+
+
 def _ion(name, pars, Bxyz=(0.0, 0.0, 0.0)):
-    return cft.Ion(cft.IonData(name), cft.CrystalFieldParameters(pars), Bxyz)
+    return cft.Ion(cft.IonData(name), _table(pars), Bxyz)
 
 
 def _v1(name, pars, field=(0.0, 0.0, 0.0)):
@@ -71,22 +83,22 @@ def test_hamiltonian_hermitian(name, pars):
 
 
 def _grid():
-    """Parameters of loop shape (3, 1) and fields of loop shape (4,): S = (3, 4)."""
-    B20 = np.array([[0.3], [0.5], [-0.2]])  # meV
-    pars = {(2, 0): B20, (4, 0): 0.01, (4, 4): np.array([[0.05], [0.1], [0.0]]), (6, 6): 1e-4}
-    fields = np.array(FIELDS)  # (4, 3)
+    """3 parameter sets and fields of loop shape (4, 1): S = (4, 3), point [j, i]."""
+    B20 = np.array([0.3, 0.5, -0.2])  # meV
+    pars = {(2, 0): B20, (4, 0): 0.01, (4, 4): np.array([0.05, 0.1, 0.0]), (6, 6): 1e-4}
+    fields = np.array(FIELDS)[:, None, :]  # (4, 1, 3)
     return pars, fields
 
 
 def test_grid_shape():
     pars, fields = _grid()
     ion = _ion("Ce", pars, fields)
-    assert ion.shape == (3, 4) and ion.hamiltonian.shape == (3, 4, 6, 6)
+    assert ion.shape == (4, 3) and ion.hamiltonian.shape == (4, 3, 6, 6)
 
 
 def _point(pars, fields, i, j):
-    """The single point (i, j) of the grid."""
-    return {lm: np.broadcast_to(v, (3, 1))[i, 0] for lm, v in pars.items()}, fields[j]
+    """Set i in field j of the grid, which the grid holds at [j, i]."""
+    return {lm: np.broadcast_to(v, (3,))[i] for lm, v in pars.items()}, fields[j, 0]
 
 
 def test_grid_hamiltonian_equals_loop():
@@ -95,7 +107,7 @@ def test_grid_hamiltonian_equals_loop():
     H = _ion("Ce", pars, fields).hamiltonian
     for i in range(3):
         for j in range(4):
-            assert np.array_equal(H[i, j], _ion("Ce", *_point(pars, fields, i, j)).hamiltonian)
+            assert np.array_equal(H[j, i], _ion("Ce", *_point(pars, fields, i, j)).hamiltonian)
 
 
 # --- inputs and immutability -------------------------------------------------
@@ -104,7 +116,10 @@ def test_grid_hamiltonian_equals_loop():
 @pytest.mark.parametrize("wrong", ["ion_data", "parameters"])
 def test_wrong_input_types_raise(wrong):
     """ion_data must be an IonData, parameters a CrystalFieldParameters."""
-    args = {"ion_data": cft.IonData("Ce"), "parameters": cft.CrystalFieldParameters({(2, 0): 1.0})}
+    args = {
+        "ion_data": cft.IonData("Ce"),
+        "parameters": cft.CrystalFieldParameters([(2, 0)], [1.0]),
+    }
     args[wrong] = "Ce" if wrong == "ion_data" else {(2, 0): 1.0}
     with pytest.raises(TypeError):
         cft.Ion(**args)
@@ -115,7 +130,7 @@ def test_wrong_input_types_raise(wrong):
 )
 def test_bad_field_raises(Bxyz):
     """A field needs 3 finite components on its last axis and a loop shape that broadcasts."""
-    pars = cft.CrystalFieldParameters({(2, 0): np.ones(4)})  # S_p = (4,)
+    pars = cft.CrystalFieldParameters([(2, 0)], np.ones((4, 1)))  # 4 sets
     with pytest.raises(ValueError):
         cft.Ion(cft.IonData("Ce"), pars, Bxyz)
 
@@ -186,7 +201,7 @@ def test_conv_0014_excitation_energies():
     pars, fields = _grid()
     ion = _ion("Ce", pars, fields)
     eps, E = ion.excitation_energies, ion.energies
-    assert eps.shape == (3, 4, 6, 6)
+    assert eps.shape == (4, 3, 6, 6)
     i, f = 1, 4
     assert np.array_equal(eps[..., i, f], E[..., f] - E[..., i])
     assert np.array_equal(eps, -np.swapaxes(eps, -1, -2))
@@ -231,19 +246,19 @@ def test_grid_eigensystem_equals_loop():
     """On a grid of S = (3, 4): energies, Jxyz diagonals and level projectors equal a loop over the points."""
     pars, fields = _grid()
     ion = _ion("Ce", pars, fields)
-    assert ion.energies.shape == (3, 4, 6) and ion.eigenvectors.shape == (3, 4, 6, 6)
-    assert ion.Jxyz.shape == (3, 4, 3, 6, 6)
+    assert ion.energies.shape == (4, 3, 6) and ion.eigenvectors.shape == (4, 3, 6, 6)
+    assert ion.Jxyz.shape == (4, 3, 3, 6, 6)
     for i in range(3):
         for j in range(4):
             point = _ion("Ce", *_point(pars, fields, i, j))
             E = point.energies
-            assert np.abs(ion.energies[i, j] - E).max() <= 1e-12 * max(np.ptp(E), 1.0)
+            assert np.abs(ion.energies[j, i] - E).max() <= 1e-12 * max(np.ptp(E), 1.0)
             for s in _level_slices(E):
-                P = ion.eigenvectors[i, j][:, s] @ ion.eigenvectors[i, j][:, s].conj().T
+                P = ion.eigenvectors[j, i][:, s] @ ion.eigenvectors[j, i][:, s].conj().T
                 P_point = point.eigenvectors[:, s] @ point.eigenvectors[:, s].conj().T
                 assert np.abs(P - P_point).max() <= 1e-9
                 # the trace of J over a level is basis independent
-                tr = np.trace(ion.Jxyz[i, j][:, s, s], axis1=-2, axis2=-1)
+                tr = np.trace(ion.Jxyz[j, i][:, s, s], axis1=-2, axis2=-1)
                 assert np.allclose(
                     tr, np.trace(point.Jxyz[:, s, s], axis1=-2, axis2=-1), atol=1e-10
                 )
@@ -465,7 +480,7 @@ def test_conv_0011_kramers_partners_by_time_reversal(name, pars, field):
 def test_summary_odd_rank_pairs_nothing_and_states_lie_in_level():
     """Ce3+ with B20=1, B10=-6 meV: the ground level is |1/2>, |3/2> (review H5)."""
     with pytest.warns(UserWarning):
-        pars = cft.CrystalFieldParameters({(2, 0): 1.0, (1, 0): -6.0})
+        pars = cft.CrystalFieldParameters([(2, 0), (1, 0)], [1.0, -6.0])
     ion = cft.Ion(cft.IonData("Ce"), pars)
     ground = _printed_basis(ion.summary(precision=12), list(ion.basis_labels))[0]
     labels = list(ion.basis_labels)

@@ -52,9 +52,10 @@ def _user_logging():
     return _root_handlers([logging.StreamHandler(stream)], logging.INFO), stream
 
 
-def _ion(shape=()):
-    B20 = 0.5 * np.ones(shape)  # meV, test value
-    return cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters({(2, 0): B20, (4, 4): 0.1}))
+def _ion(n_sets=None):
+    """Ce3+ with B20 = 0.5, B44 = 0.1 meV (test values): one set, or n_sets equal sets."""
+    values = [0.5, 0.1] if n_sets is None else np.tile([0.5, 0.1], (n_sets, 1))
+    return cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0), (4, 4)], values))
 
 
 def _ion_messages(caplog):
@@ -130,14 +131,14 @@ def test_user_logging_none_prints_nothing_anywhere(log_level, capsys):
 def test_ion_messages_once_each(log_level, caplog):
     """Building, solving and Jxyz each log one DEBUG line from qespace_cft.ion; nothing per point."""
     log_level("DEBUG")
-    ion = _ion((3, 4))
+    ion = _ion(12)
     ion.energies
     ion.Jxyz
     messages = _ion_messages(caplog)
     assert len(messages) == 3
-    assert messages[0] == "built Ion of Ce: J = 2.5, 12 points of shape (3, 4)"
+    assert messages[0] == "built Ion of Ce: J = 2.5, 12 points of shape (12,)"
     assert messages[1].startswith("solved 12 Hamiltonians of size 6 in ")
-    assert messages[2].startswith("built Jxyz of shape (3, 4, 3, 6, 6): ") and messages[2].endswith(
+    assert messages[2].startswith("built Jxyz of shape (12, 3, 6, 6): ") and messages[2].endswith(
         " MB"
     )
     assert {r.levelname for r in caplog.records if r.name == "qespace_cft.ion"} == {"DEBUG"}
@@ -163,7 +164,7 @@ def test_odd_rank_warning_still_shown_with_log_level_none(log_level, capsys):
     """Warnings are not logging: the odd-rank UserWarning shows with log_level None."""
     log_level(None)
     with pytest.warns(UserWarning, match="odd rank"):
-        cft.CrystalFieldParameters({(1, 0): 0.1})
+        cft.CrystalFieldParameters([(1, 0)], [0.1])
     assert capsys.readouterr().err == ""
 
 

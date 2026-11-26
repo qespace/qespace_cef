@@ -73,7 +73,7 @@ class Ion:
     Ce3+ with ``B20`` alone has three Kramers doublets:
 
     >>> import qespace_cft as cft
-    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters({(2, 0): 1.0}))
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
     >>> ion.shape, ion.hamiltonian.shape
     ((), (6, 6))
     """
@@ -97,7 +97,7 @@ class Ion:
             raise ValueError(
                 f"Bxyz must be finite with 3 components on its last axis, in T; got shape {B.shape}."
             )
-        shape = np.broadcast_shapes(parameters.shape, B.shape[:-1])
+        shape = np.broadcast_shapes(parameters.values.shape[:-1], B.shape[:-1])
         object.__setattr__(self, "ion_data", ion_data)
         object.__setattr__(self, "parameters", parameters)
         object.__setattr__(self, "Bxyz", _read_only(B))
@@ -139,8 +139,9 @@ class Ion:
         J = self.ion_data.J
         n = int(2 * J + 1)
         H = np.zeros(self.shape + (n, n), dtype=complex)
-        for (l, m), value in self.parameters.values.items():  # noqa: E741
-            H += value[..., np.newaxis, np.newaxis] * stevens_operator(J, l, m)
+        values = self.parameters.values
+        for k, (l, m) in enumerate(self.parameters.indices):  # noqa: E741
+            H += values[..., k, np.newaxis, np.newaxis] * stevens_operator(J, l, m)
         # Zeeman term +gJ muB J.B (CONV-0006), B in T and muB in meV/T.
         H += self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self.Bxyz, self._J_free())
         return _read_only(H)
@@ -323,7 +324,8 @@ class Ion:
             raise ValueError(f"summary is defined for a single point, not shape {self.shape}.")
         J = self.ion_data.J
         odd_rank = any(
-            rank % 2 == 1 and np.any(v != 0) for (rank, _), v in self.parameters.values.items()
+            rank % 2 == 1 and np.any(self.parameters.values[..., k] != 0)
+            for k, (rank, _) in enumerate(self.parameters.indices)
         )
         kramers = J % 1 == 0.5 and not np.any(self.Bxyz) and not odd_rank
         cutoff = 10.0**-precision * (1 - config.rtol)

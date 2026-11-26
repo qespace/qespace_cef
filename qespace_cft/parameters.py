@@ -2,7 +2,6 @@ r"""The parameters of the crystal field (ADR-0005: v1's ``CEFpars``)."""
 
 import numbers
 import warnings
-from types import MappingProxyType
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -17,35 +16,38 @@ _UNITS = {"meV": 1.0, "K": C.k_B, "invcm": C.invcm2meV}  # meV per unit
 
 
 def _key(key) -> tuple[int, int]:
-    """(l, m) as two Python ints; ValueError for anything else."""
+    """An index (l, m) as two Python ints; ValueError for anything else."""
     if (
         not isinstance(key, tuple)
         or len(key) != 2
         or not all(isinstance(i, numbers.Integral) and not isinstance(i, bool) for i in key)
     ):
-        raise ValueError(f"Parameter keys are (l, m) tuples of two integers, got {key!r}.")
+        raise ValueError(f"Each index is an (l, m) pair of two integers, got {key!r}.")
     return int(key[0]), int(key[1])
 
 
 class CrystalFieldParameters:
-    r"""The parameters :math:`B_l^m` of the crystal field, in one notation.
+    r"""A table of crystal-field parameter sets :math:`B_l^m` in one notation (ADR-0010).
 
-    ``values`` maps ``(l, m)`` to the parameter of the operator
+    ``indices`` lists K pairs ``(l, m)``, each naming the operator
     :math:`\hat{O}_l^m` of :func:`~qespace_cft.operators.stevens_operator`
-    (CONV-0001; m < 0 the sine type). A value is a number or an array; all
-    values broadcast to the loop shape ``shape`` (ADR-0007), one set of
-    parameters per point. The values are stored in meV (CONV-0003),
-    read-only, and the object is immutable (ADR-0008).
+    (CONV-0001; m < 0 the sine type). ``values`` is one set, ``(K,)``, or N
+    sets as rows, ``(N, K)``: column k is the parameter of ``indices[k]``.
+    The values are stored in meV (CONV-0003), read-only, and the object is
+    immutable. Whether there is a set axis follows the form of ``values``,
+    never its length: ``(1, K)`` gives one set on a set axis (ADR-0011).
 
     Parameters
     ----------
-    values : mapping of (int, int) to float or array_like
+    indices : sequence of (int, int), length K
+        Distinct ``(l, m)`` pairs.
+    values : array_like of float, shape (K,) or (N, K)
         The parameters, in ``units``.
     notation : {'stevens'}, optional
         McPhase's name of the notation (CONV-0001). Only ``'stevens'``
-        (ADR-0008). Default ``'stevens'``.
+        (ADR-0012). Default ``'stevens'``.
     units : {'meV', 'K', 'invcm'}, optional
-        Unit of ``values``. Default ``'meV'``.
+        Unit of ``values`` as given. Default ``'meV'``.
     point_group : str or int, optional
         Hermann-Mauguin or Schoenflies symbol, lattice name or id of the
         site's point group (the first match, as v1). Stored, not used to
@@ -53,13 +55,14 @@ class CrystalFieldParameters:
 
     Attributes
     ----------
-    values : mapping of (int, int) to ndarray
-        The parameters in meV, read-only arrays of their own shapes.
-    shape : tuple of int
-        The loop shape S_p, the broadcast of the shapes of the values;
-        ``()`` for numbers.
+    indices : tuple of (int, int)
+        The K pairs (l, m).
+    values : ndarray of float, shape (K,) or (N, K)
+        The parameters in meV, read-only.
     notation : str
         ``'stevens'``.
+    units : str
+        The unit of ``values`` as stored: always ``'meV'``.
     point_group : str
         Schoenflies symbol of the point group.
 
@@ -68,49 +71,52 @@ class CrystalFieldParameters:
     NotImplementedError
         If ``notation`` is not ``'stevens'``.
     ValueError
-        If ``units`` or ``point_group`` is unknown, a key is not two
-        integers, an (l, m) has no Stevens operator, a value is not finite,
-        or the values don't broadcast to one shape.
+        If ``units`` or ``point_group`` is unknown; an index is not two
+        integers, has no Stevens operator or appears twice; ``values`` is
+        not ``(K,)`` or ``(N, K)`` for the K indices, or is not finite.
 
     Warns
     -----
     UserWarning
-        For a parameter of odd rank l = 1, 3, 5. It is accepted, though
-        parity removes odd l from the CEF Hamiltonian within one J multiplet,
-        and its operator is odd under time reversal (Q12).
+        For an index of odd rank l = 1, 3, 5. It is accepted, though parity
+        removes odd l from the CEF Hamiltonian within one J multiplet, and
+        its operator is odd under time reversal (Q12).
 
     Examples
     --------
     >>> import qespace_cft as cft
-    >>> p = cft.CrystalFieldParameters({(2, 0): 1.0, (4, 4): [0.1, 0.2]})
-    >>> p.shape
-    (2,)
-    >>> p.values[(4, 4)].tolist()
-    [0.1, 0.2]
+    >>> p = cft.CrystalFieldParameters([(2, 0), (4, 4)], [[1.0, 0.1], [1.0, 0.2]])
+    >>> p.indices, p.values.shape
+    (((2, 0), (4, 4)), (2, 2))
+    >>> p.with_values([0.5, 0.05]).values.tolist()
+    [0.5, 0.05]
     """
 
-    __slots__ = ("values", "shape", "notation", "point_group")
+    __slots__ = ("indices", "values", "notation", "units", "point_group")
 
     def __init__(
         self,
-        values: dict[tuple[int, int], ArrayLike],
+        indices,
+        values: ArrayLike,
         notation: str = "stevens",
         units: str = "meV",
         point_group: str | int = "C1",
     ):
         if notation != "stevens":
             raise NotImplementedError(
-                f"Only notation='stevens' is implemented (ADR-0008), got {notation!r}."
+                f"Only notation='stevens' is implemented (ADR-0012), got {notation!r}."
             )
         if units not in _UNITS:
             raise ValueError(f"Unknown units {units!r}; use one of {list(_UNITS)}.")
-        stored = {}
-        for key, value in dict(values).items():
-            l, m = _key(key)  # noqa: E741
+        checked = tuple(_key(index) for index in indices)
+        for l, m in checked:  # noqa: E741
             if (l, m) not in _STEVENS:
                 raise ValueError(
                     f"No Stevens operator (l, m) = {(l, m)!r}: l = 0 ... 6, m = -l ... l."
                 )
+        if len(set(checked)) != len(checked):
+            raise ValueError(f"The indices must be distinct, got {checked!r}.")
+        for l, m in checked:  # noqa: E741
             if l % 2 == 1:
                 warnings.warn(
                     f"(l, m) = {(l, m)!r} has odd rank: parity removes odd-rank terms from the "
@@ -118,17 +124,50 @@ class CrystalFieldParameters:
                     UserWarning,
                     stacklevel=2,
                 )
-            array = np.asarray(value, dtype=float)
-            if not np.all(np.isfinite(array)):
-                raise ValueError(f"The value of {(l, m)!r} is not finite.")
-            array = np.array(array * _UNITS[units])  # a 0-d product is a scalar
-            array.flags.writeable = False
-            stored[(l, m)] = array
-        shape = np.broadcast_shapes(*(a.shape for a in stored.values()))
-        object.__setattr__(self, "values", MappingProxyType(stored))
-        object.__setattr__(self, "shape", shape)
+        self._set(
+            checked,
+            _checked_values(values, len(checked)) * _UNITS[units],
+            notation,
+            _point_group(point_group),
+        )
+
+    def _set(self, indices, values_meV, notation, point_group):
+        values_meV = np.array(values_meV, dtype=float)
+        values_meV.flags.writeable = False
+        object.__setattr__(self, "indices", indices)
+        object.__setattr__(self, "values", values_meV)
         object.__setattr__(self, "notation", notation)
-        object.__setattr__(self, "point_group", _point_group(point_group))
+        object.__setattr__(self, "units", "meV")
+        object.__setattr__(self, "point_group", point_group)
+
+    def with_values(self, values: ArrayLike) -> "CrystalFieldParameters":
+        """The same indices, notation and point group with new values in meV.
+
+        The indices were checked when this object was built and are not
+        checked or warned about again.
+
+        Parameters
+        ----------
+        values : array_like of float, shape (K,) or (N, K)
+            The new parameters in meV, column k for ``indices[k]``.
+
+        Returns
+        -------
+        CrystalFieldParameters
+
+        Raises
+        ------
+        ValueError
+            If ``values`` is not ``(K,)`` or ``(N, K)``, or is not finite.
+        """
+        new = object.__new__(CrystalFieldParameters)
+        new._set(
+            self.indices,
+            _checked_values(values, len(self.indices)),
+            self.notation,
+            self.point_group,
+        )
+        return new
 
     def __setattr__(self, attribute, value):
         raise AttributeError(f"CrystalFieldParameters is immutable; cannot set {attribute!r}.")
@@ -138,9 +177,19 @@ class CrystalFieldParameters:
 
     def __repr__(self) -> str:
         return (
-            f"CrystalFieldParameters({len(self.values)} values in meV, shape={self.shape}, "
+            f"CrystalFieldParameters({len(self.indices)} indices, values {self.values.shape} in meV, "
             f"notation={self.notation!r}, point_group={self.point_group!r})"
         )
+
+
+def _checked_values(values: ArrayLike, K: int) -> np.ndarray:
+    """values as a float array of shape (K,) or (N, K), finite; ValueError otherwise."""
+    array = np.asarray(values, dtype=float)
+    if array.ndim not in (1, 2) or array.shape[-1] != K:
+        raise ValueError(f"values must have shape (K,) or (N, K) with K = {K}, got {array.shape}.")
+    if not np.all(np.isfinite(array)):
+        raise ValueError("values must be finite.")
+    return array
 
 
 def allowed(point_group: str | int) -> list[tuple[int, int]]:
