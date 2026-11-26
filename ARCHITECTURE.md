@@ -157,23 +157,28 @@ the Sphinx build. `AUDIT.md`, `PLAN.md` and `ROADMAP.md` track the work.
 ## qespace_cft (v2, in progress)
 
 The v2 package (ADR-0005), used as `import qespace_cft as cft`, with the
-names of ADR-0006 and the array layout of ADR-0007. Built branch by branch
-(`PLAN.md`); so far the operators, the inputs of an ion and `Ion` itself,
-all immutable (ADR-0005, ADR-0008); the observables follow. Every value
-equals v1's, checked by its tests, except the Zeeman sign, which v2 takes
-from CONV-0006 and v1 doesn't (AUDIT P21): v2 at B equals v1 at −B.
+names of ADR-0006 and ADR-0013 and the layout of ADR-0007 and ADR-0011
+(the drafts ADR-0010 to ADR-0013 are implemented by `feat/v2-tables`).
+Built branch by branch (`PLAN.md`); so far the operators, the inputs, the
+`Ion` at zero field and the first observable, `energies_in_field`. The
+parameters are a table of sets (ADR-0010): every array of an `Ion` is
+`[N] + core`, every observable's result `[N] + [M] + core`, M the rows of
+its conditions (ADR-0011). Every value equals v1's, checked by its tests,
+except the Zeeman sign, which v2 takes from CONV-0006 and v1 doesn't
+(AUDIT P21): v2 at B equals v1 at −B.
 
 | Module | Contents | Depends on |
 |---|---|---|
-| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters` and the classes `IonData`, `CrystalFieldParameters`, `Ion` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
+| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters`, the classes `IonData`, `CrystalFieldParameters`, `Ion` and the function `energies_in_field` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
 | `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
 | `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, and `log_level = None` (which messages leave the package: `None` none, a level name or number that level and above), read at call time | – |
 | `_logging.py` | Private (draft ADR-0009, on trial): `get_logger(name)` gives each module its logger with the gate, a filter reading `config.log_level` at every message (`ValueError` for an invalid value); the package's handler on the `qespace_cft` logger (at `DEBUG`), printing `module \| level \| message` on the current stderr only while the root logger has no handler, so it steps back once the user or pytest has configured logging | `config` |
-| `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½ | numpy |
+| `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `stevens_operator(J, l, m)`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m); `ValueError` for another (l, m) or a J that is not a non-negative multiple of ½. Private: the operators cached per J and (l, m), read-only, and stacked per indices for the Hamiltonians | numpy |
 | `tables.py` | Private (ADR-0006): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
 | `ion_data.py` | `IonData(name)` (v1 `Ion`): `name`, `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor_coefficients` (read-only), `form_factor(Qnorm)` (dipole, v1's formula); immutable; `ValueError` for an unknown ion | `tables`, numpy |
-| `parameters.py` | `CrystalFieldParameters(values, notation='stevens', units='meV', point_group='C1')` (v1 `CEFpars`): `values`, a read-only mapping of `(l, m)` to read-only arrays in meV; `shape`, the loop shape S_p (ADR-0007); `notation`; `point_group` (Schoenflies). Stevens only (ADR-0008), an odd rank warns; immutable. `allowed(point_group)`, the allowed (l, m) | `constants`, `operators`, `tables`, numpy |
-| `ion.py` | `Ion(ion_data, parameters, Bxyz=(0, 0, 0))` (v1 `CEFion`), loop shape S = broadcast(S_p, S_f) (ADR-0007), immutable; each array computed on first access, cached, read-only (ADR-0005): `hamiltonian` S + (2J+1, 2J+1), Σ B_lm O_lm + gJ μB J·B (CONV-0006); `energies`, `eigenvectors` (kets as columns, CONV-0002), from one batched `eigh` of H minus its mean; `excitation_energies` [..., i, f] = E_f − E_i (CONV-0014); `Jxyz` = U† J U, built only when read; `magnetic_moment` −gJ⟨n\|J\|n⟩; `basis_labels`; `get_degeneracies()` and `summary()` for a single point (CONV-0015, CONV-0011); `DEBUG` messages of the logger `qespace_cft.ion` once per first computation: building, solving (the time), `Jxyz` (its size) | `config`, `constants`, `ion_data`, `operators`, `parameters`, numpy |
+| `parameters.py` | `CrystalFieldParameters(indices, values, notation='stevens', units='meV', point_group='C1')` (v1 `CEFpars`), a table of sets (ADR-0010): `indices`, K distinct `(l, m)` checked once (an odd rank warns); `values`, one set `(K,)` or N sets `(N, K)`, read-only, in meV; `notation`; `units`, `'meV'`; `point_group` (Schoenflies); `with_values(values)`, the same indices with new values in meV; immutable. `allowed(point_group)`, the allowed (l, m). Logs once per table (`DEBUG`) | `_logging`, `constants`, `operators`, `tables`, numpy |
+| `ion.py` | `Ion(ion_data, parameters)` (v1 `CEFion`), at zero field (ADR-0010), immutable; each array `[N] + core`, computed on first access, cached, read-only: `hamiltonian` [N] + (2J+1, 2J+1), Σ B_lm O_lm, one `einsum` of the values with the stacked operators, summed in the order of the indices; `energies`, `eigenvectors` (kets as columns, CONV-0002), from one batched `eigh` of H minus its mean; `excitation_energies` [..., i, f] = E_f − E_i (CONV-0014); `Jxyz` = U† J U, built only when read; `magnetic_moment` −gJ⟨n\|J\|n⟩; `basis_labels`; `get_degeneracies(set_index)` and `summary(set_index, ...)` for one set (CONV-0015, CONV-0011, ADR-0012). `DEBUG` once per first computation, counting sets | `_logging`, `config`, `ion_data`, `operators`, `parameters`, numpy |
+| `observables.py` | The observables, functions of an `Ion` and conditions (ADR-0012). `_read_conditions`, the rule of ADR-0011: each condition one value or rows, all rows of one length, else `ValueError`. `energies_in_field(ion, Bxyz)`: Bxyz `(3,)` or `(M, 3)` in T, the energies of Σ B_lm O_lm + gJ μB J·B (CONV-0006), [N] + [M] + (2J+1,). `DEBUG` once per call: sets, rows, how each condition was read | `_logging`, `constants`, `ion`, `operators`, numpy |
 
 Each module lists its public names in `__all__` (ADR-0006, rule 10).
 
@@ -193,17 +198,24 @@ tests/cft/
                         equal to v1's; the lookups by any name as v1's
   test_ion_data.py      every ion and its form factor (|Q| = 0 ... 12 1/A)
                         equal to v1's bit for bit; immutability; errors
-  test_parameters.py    values in meV equal to v1's CEFpars from meV, K and
-                        cm^-1; the loop shape; immutability; each error and
-                        the odd-rank warning; allowed() equal to v1's for
-                        every point-group name; strict xfail for H6
-  test_ion.py           H, energies, level projectors, level moments and
-                        degeneracies equal to v1's at −B (P21); a grid
-                        equal to a loop; CONV-0002, CONV-0006, CONV-0014,
-                        CONV-0015, CONV-0011 (printed basis equal to v1's,
-                        states in their level), Hellmann–Feynman;
+  test_parameters.py    one set and N sets in meV equal to v1's CEFpars from
+                        meV, K and cm^-1; (K,) and (1, K); with_values;
+                        immutability; each error and the odd-rank warning;
+                        allowed() equal to v1's for every point-group name;
+                        strict xfail for H6
+  test_ion.py           at zero field: H, energies, level projectors, level
+                        moments and degeneracies equal to v1's, one set and
+                        N sets, each set equal to the single-set Ion; H the
+                        sum over the operators bit for bit; set_index;
+                        CONV-0002, CONV-0014, CONV-0015, CONV-0011 (printed
+                        basis equal to v1's, states in their level);
                         immutability, read-only, cached, Jxyz built only
                         when read (by memory)
+  test_observables.py   energies_in_field equal to v1's at −B (P21), sets
+                        and rows; CONV-0006 and CONV-0014 in a field (E_0,
+                        first-order splitting, the moment in a large field);
+                        the shapes [N] + [M] + core; errors; rows of
+                        different lengths (ADR-0011)
   test_logging.py       the trial of ADR-0009: log_level None lets no
                         message out (stderr, caplog, a user's handler); a
                         level name or number lets that level and above
@@ -212,7 +224,9 @@ tests/cft/
                         root handlers and steps back with them (a user's
                         basicConfig: one line per message; pytest); Ion's
                         three messages once each, nothing on a second
-                        access; warnings still shown
+                        access; the parameters' message per table, one
+                        line per energies_in_field call; warnings still
+                        shown
 ```
 
 The v2 tests import v1 only to compare with it.

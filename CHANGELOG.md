@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+- `qespace_cft` follows the drafts ADR-0010 to ADR-0013 (v2 unreleased):
+  `CrystalFieldParameters(indices, values, ...)` is a table of parameter
+  sets, `values` one set `(K,)` or N sets `(N, K)`, with
+  `with_values(values)`; `Ion(ion_data, parameters)` is at zero field, its
+  arrays `[N] + core`, `get_degeneracies` and `summary` take `set_index`;
+  the Hamiltonians of N sets are one product, bit-identical to the sum
+  over the indices; the first observable, `energies_in_field(ion, Bxyz)`,
+  takes the field as one vector or rows `(M, 3)` and returns
+  `[N] + [M] + (2J+1,)` (ADR-0011). Parameters, `Ion` and observables log
+  their sets and rows at `DEBUG` (ADR-0009).
 - `qespace_cft` logs, as a trial of the draft ADR-0009:
   `config.log_level` (default `None`) gates every message at its source:
   `None` lets none out, a level name or number lets that level and above
