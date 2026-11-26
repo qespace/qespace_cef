@@ -8,6 +8,8 @@ Condon–Shortley phases (CONV-0005). The matrices of :math:`\hat{J}_x`,
 root of every matrix in the package. Each has the shape (2J+1, 2J+1).
 """
 
+import functools
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -455,3 +457,26 @@ def stevens_operator(J: float, l: int, m: int) -> NDArray:  # noqa: E741
     if key not in _STEVENS:
         raise ValueError(f"No Stevens operator (l, m) = {key!r}: l = 0 ... 6, m = -l ... l.")
     return _STEVENS[key](_Jmatrices(J))
+
+
+@functools.lru_cache(maxsize=None)
+def _cached_operator(J: float, l: int, m: int) -> NDArray:  # noqa: E741
+    """stevens_operator(J, l, m), built once per (J, l, m) and read-only; for the Hamiltonians."""
+    operator = stevens_operator(J, l, m)
+    operator.flags.writeable = False
+    return operator
+
+
+def _operator_stack(J: float, indices: tuple) -> NDArray:
+    """The operators of ``indices`` stacked, shape (K, 2J+1, 2J+1), complex, read-only, cached."""
+    return _cached_stack(float(J), tuple(indices))
+
+
+@functools.lru_cache(maxsize=None)
+def _cached_stack(J: float, indices: tuple) -> NDArray:
+    n = int(2 * J + 1)
+    stack = np.zeros((len(indices), n, n), dtype=complex)
+    for k, (l, m) in enumerate(indices):  # noqa: E741
+        stack[k] = _cached_operator(J, l, m)
+    stack.flags.writeable = False
+    return stack

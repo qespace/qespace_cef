@@ -436,3 +436,16 @@ def test_summary_of_one_set_equals_the_single_set_ion():
     ion = _ion("Ce", table)
     for k, single in enumerate(singles):
         assert ion.summary(set_index=k, precision=6) == _ion("Ce", single).summary(precision=6)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_hamiltonians_equal_the_sum_over_operators_bit_for_bit(name, pars):
+    """H of each of N sets is sum_k B_k O_k, summed in the order of the indices, to the last bit."""
+    table, _ = _sets(name, pars)
+    ion = _ion(name, table)
+    J = ion.ion_data.J
+    for row, H in zip(ion.parameters.values, ion.hamiltonian):
+        expected = np.zeros_like(H)
+        for value, (l, m) in zip(row, ion.parameters.indices):  # noqa: E741
+            expected += value * cft.operators.stevens_operator(J, l, m)
+        assert np.array_equal(H, expected)

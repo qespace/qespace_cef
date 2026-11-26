@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 from . import config
 from ._logging import get_logger
 from .ion_data import IonData
-from .operators import J_x, J_y, J_z, stevens_operator
+from .operators import J_x, J_y, J_z, _operator_stack
 from .parameters import CrystalFieldParameters
 
 __all__ = ["Ion"]
@@ -123,11 +123,16 @@ class Ion:
     def _build_hamiltonian(self) -> NDArray[np.complex128]:
         J = self.ion_data.J
         n = int(2 * J + 1)
-        H = np.zeros(self._sets + (n, n), dtype=complex)
+        # One product for all sets: H[..., i, j] = sum_k values[..., k] O_k[i, j], the
+        # operators cached per J and (l, m) and stacked per indices.
+        stack = _operator_stack(J, self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
         values = self.parameters.values
-        for k, (l, m) in enumerate(self.parameters.indices):  # noqa: E741
-            H += values[..., k, np.newaxis, np.newaxis] * stevens_operator(J, l, m)
-        return _read_only(H)
+        # einsum without BLAS sums over k in order, as the loop over indices did, so the
+        # result is the same to the last bit; a BLAS product is not (its sums are reordered).
+        real = np.einsum("...k,kx->...x", values, stack.real)
+        imag = np.einsum("...k,kx->...x", values, stack.imag)
+        H = real + 1j * imag  # [N] + (n^2,)
+        return _read_only(np.ascontiguousarray(H).reshape(self._sets + (n, n)))
 
     # --- the eigensystem, computed on first access -----------------------------
 

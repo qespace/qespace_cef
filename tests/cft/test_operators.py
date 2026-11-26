@@ -196,3 +196,16 @@ def test_stevens_operator_rejects_what_it_does_not_implement(l, m):  # noqa: E74
 def test_stevens_operator_rejects_bad_j():
     with pytest.raises(ValueError):
         stevens_operator(0.75, 2, 0)
+
+
+def test_stevens_operator_returns_a_fresh_array():
+    """Changing a returned operator changes neither a later call nor an Ion's Hamiltonian."""
+    import qespace_cft as cft
+
+    O20 = stevens_operator(2.5, 2, 0)
+    O20[...] = 99.0
+    assert np.array_equal(
+        stevens_operator(2.5, 2, 0), np.diag([10.0, -2.0, -8.0, -8.0, -2.0, 10.0])
+    )
+    ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
+    assert np.array_equal(ion.hamiltonian.real, np.diag([10.0, -2.0, -8.0, -8.0, -2.0, 10.0]))
