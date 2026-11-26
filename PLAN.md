@@ -6,59 +6,63 @@ The step being worked on now, in the form of CLAUDE.md 2.3. It borrows from
 tracking, not a rule (ADR-0004). Ideas for later are in
 [`ROADMAP.md`](ROADMAP.md).
 
-## Now: `feat/v2-logging-trial` (a trial of the draft ADR-0009)
+## Now: `feat/v2-tables` (implements the drafts ADR-0010 to ADR-0013)
 
-**Goal.** Try the draft ADR-0009 in as few places as possible, to see how
-it behaves under pytest and in use before it is accepted. The findings may
-revise the ADR; the branch is merged only if they don't contradict it.
-Requires `feat/v2-ion` merged: `Ion` is the one place that logs. v1 and
-`qespace_cft`'s other modules are not touched.
+**Goal.** Bring `qespace_cft` to the drafts ADR-0010 (objects), ADR-0011
+(shapes), ADR-0012 (observables) and ADR-0013 (names): parameter sets as a
+table, the `Ion` at zero field, the field a condition of the first
+observable, `energies_in_field`, and the rest of the logging (ADR-0009).
+The drafts are decided in code: where the code shows one of them unclear
+or wrong, the report says so as a proposal; they are accepted when this
+branch merges. Every result equals v1's (in a field, v1's at −B, AUDIT
+P21).
 
-**Steps.** Branch `feat/v2-logging-trial`, one commit each:
+**Steps.** Branch `feat/v2-tables`, one commit each:
 
-1. `feat: the logging switch of qespace_cft`. `config.log_level = None`,
-   documented: `None` prints nothing, a level name (`'DEBUG'`, `'INFO'`,
-   …) prints that level and above, read at every message; a user who
-   configures logging themselves sets `None` to avoid every line twice.
-   `qespace_cft/__init__.py` attaches one handler to the `qespace_cft`
-   logger, printing `module | level | message`, with a filter that reads
-   `config.log_level`; the logger passes messages on to the root logger.
-   Tests: with `None` nothing reaches stderr, yet `caplog` records the
-   message; with `'DEBUG'` the line appears, with its module; a change of
-   `config.log_level` acts at the next message, without a reload; with a
-   root handler of the user's, `None` gives one line and `'DEBUG'` two
-   (the documented double line).
-2. `feat: debug messages of Ion`. A module logger in `ion.py`, `DEBUG`
-   once on first computation: building the `Ion` (J, the number of
-   points), solving the Hamiltonians (how many, the time), building
-   `Jxyz` (its size in MB). Nothing on later accesses, nothing per point,
-   lazy formatting. Tests with `caplog`: each message once; a second
-   access logs nothing; the module name is `qespace_cft.ion`; the
-   odd-rank `UserWarning` of `CrystalFieldParameters` still shows with
-   `config.log_level = None` (`pytest.warns`).
-3. `docs: describe the logging trial`: `ARCHITECTURE.md` (the switch, the
-   test tree), `CHANGELOG.md`.
+1. `refactor: CrystalFieldParameters as a table of sets (ADR-0010)`.
+   `CrystalFieldParameters(indices, values, notation, units,
+   point_group)`: `indices` K distinct `(l, m)` pairs, `values` `(K,)` or
+   `(N, K)`; `indices`, `values`, `with_values(values)`; checks, units,
+   the odd-rank warning and immutability as now. Tests: equal to v1's
+   `CEFpars` for one set and N sets; `(K,)` gives no set axis, `(1, K)`
+   one of length 1; each error.
+2. `refactor: Ion at zero field, its sets on the first axis (ADR-0010,
+   ADR-0011)`. `Ion(ion_data, parameters)`, without `Bxyz`; arrays
+   `[N] + core`; `get_degeneracies(set_index=None)` and
+   `summary(set_index=None, ...)` on one set (ADR-0012). Tests: equal to
+   v1's in zero field (Hamiltonian, energies, level projectors) for one
+   set and N sets; the CONV tests of `Ion` that need no field stay.
+3. `perf: one product for the Hamiltonians of N sets`. The Stevens
+   operators cached per J and `(l, m)`, stacked per `indices`; the
+   Hamiltonians are `values @ stack`. Results bit-identical to step 2.
+   Report the time of an `Ion` of Ho³⁺ with one set and with 10⁴ sets,
+   before and after.
+4. `feat: energies_in_field(ion, Bxyz) (ADR-0011, ADR-0012, CONV-0006)`
+   in a new `qespace_cft/observables.py`, the first observable, with the
+   rule of ADR-0011: `Bxyz` one 3-vector or rows `(M, 3)`, the result
+   `[N] + [M] + (2J+1,)`. Tests: equal to v1's at −B; the Zeeman tests of
+   CONV-0006 and CONV-0014 that need a field move here; the shapes of
+   ADR-0011's examples; each error.
+5. `feat: log messages of the tables (ADR-0009)`. `get_logger` in
+   `parameters` and `observables`; `Ion`'s messages in sets; each
+   observable logs once per call its sets, rows and how each condition was
+   read. Tests with `caplog`.
+6. `docs: describe the tables`: `ARCHITECTURE.md`, `CHANGELOG.md`.
 
-**Files.** `qespace_cft/config.py`, `qespace_cft/__init__.py`,
-`qespace_cft/ion.py`, `qespace_cft/_logging.py`, `tests/cft/test_logging.py`,
-`tests/cft/test_config.py`, `ARCHITECTURE.md`, `CHANGELOG.md`. The last
-two source files were added after the review of the trial (2026-11-25),
-for the corrections to the revised draft ADR-0009.
+**Files.** `qespace_cft/__init__.py`, `qespace_cft/parameters.py`,
+`qespace_cft/ion.py`, `qespace_cft/operators.py`,
+`qespace_cft/observables.py`, `tests/cft/test_parameters.py`,
+`tests/cft/test_ion.py`, `tests/cft/test_operators.py`,
+`tests/cft/test_observables.py`, `tests/cft/test_logging.py`,
+`ARCHITECTURE.md`, `CHANGELOG.md`.
 
-**The report** gives, besides the numbers, findings for ADR-0009:
-- the output of a full `pytest` run with `None` and with `'DEBUG'`
-  (`-p no:logging` and with pytest's own log display), and whether it
-  stays readable;
-- the cost of logging: an `Ion` of 1 and of 10⁴ points of Ho³⁺, solved
-  with `None` and with `'DEBUG'`;
-- anything in the ADR that turned out unclear, wrong or awkward to
-  implement, as a proposal, not a change.
+**The report** gives, besides the numbers, findings for the four drafts:
+what the code showed unclear, wrong or awkward, as proposals.
 
-**Not in this step.** Observables (none exist in `qespace_cft` yet); the
-provenance record (with the fits); the default `'INFO'` (at maturity).
+**Not in this step.** The other observables (the next branches); v1.
 
-**Tests.** pytest (the count on `main` after `feat/v2-ion`, plus the new
-ones), doctests of both packages, ruff. No nox.
+**Tests.** pytest (the count on `main`, plus the new ones), doctests of
+both packages, ruff. No nox.
 
 ## After that: the rest of `refactor/api-v2`
 
@@ -66,9 +70,9 @@ Each a branch of its own, each green, each checked against v1 (eigenvectors
 transposed, review M1):
 
 1. **Thermal observables:** populations, `thermodynamics`, magnetisation
-   with and without exchange, `susceptibility` (ADR-0008, CONV-0013).
+   with and without exchange, `susceptibility` (ADR-0011, ADR-0012, CONV-0013).
 2. **Neutron observables:** `scattering_weights` and the cross sections in
-   ADR-0007's shapes (CONV-0007, CONV-0014).
+   ADR-0011's shapes (CONV-0007, CONV-0014).
 3. **Release 2.0:** remove `qespace_cef/`, the repository renamed
    `qespace_cft` by you, a migration guide, a pinned release (review L4).
 
