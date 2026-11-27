@@ -57,7 +57,7 @@ def test_with_values_keeps_the_indices():
     p = cft.CrystalFieldParameters([(2, 0)], [1.0], units="K", point_group="4mm")
     q = p.with_values([[0.5], [0.7]])
     assert q.indices == p.indices and q.point_group == "C4v" and q.notation == "stevens"
-    assert q.values.tolist() == [[0.5], [0.7]] and q.units == "meV"
+    assert q.values.tolist() == [[0.5], [0.7]] and not hasattr(q, "units")
     assert np.array_equal(p.with_values(p.values).values, p.values)  # values in meV round-trip
 
 
@@ -87,9 +87,7 @@ def test_stored_values_do_not_follow_the_input():
     assert p.values.tolist() == [1.0, 2.0]
 
 
-@pytest.mark.parametrize(
-    "attribute", ["indices", "values", "notation", "units", "point_group", "new"]
-)
+@pytest.mark.parametrize("attribute", ["indices", "values", "notation", "point_group", "new"])
 def test_attributes_cannot_be_assigned_or_deleted(attribute):
     """CrystalFieldParameters is immutable (ADR-0010)."""
     p = cft.CrystalFieldParameters([(2, 0)], [1.0])

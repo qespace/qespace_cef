@@ -50,7 +50,8 @@ class CrystalFieldParameters:
         McPhase's name of the notation (CONV-0001). Only ``'stevens'``
         (ADR-0012). Default ``'stevens'``.
     units : {'meV', 'K', 'invcm'}, optional
-        Unit of ``values`` as given. Default ``'meV'``.
+        Unit of ``values`` as given; they are stored in meV (ADR-0013). Default
+        ``'meV'``.
     point_group : str or int, optional
         Hermann-Mauguin or Schoenflies symbol, lattice name or id of the
         site's point group (the first match, as v1). Stored, not used to
@@ -64,8 +65,6 @@ class CrystalFieldParameters:
         The parameters in meV, read-only.
     notation : str
         ``'stevens'``.
-    units : str
-        The unit of ``values`` as stored: always ``'meV'``.
     point_group : str
         Schoenflies symbol of the point group.
 
@@ -95,7 +94,7 @@ class CrystalFieldParameters:
     [0.5, 0.05]
     """
 
-    __slots__ = ("indices", "values", "notation", "units", "point_group")
+    __slots__ = ("indices", "values", "notation", "point_group")
 
     def __init__(
         self,
@@ -146,7 +145,6 @@ class CrystalFieldParameters:
         object.__setattr__(self, "indices", indices)
         object.__setattr__(self, "values", values_meV)
         object.__setattr__(self, "notation", notation)
-        object.__setattr__(self, "units", "meV")
         object.__setattr__(self, "point_group", point_group)
 
     def with_values(self, values: ArrayLike) -> "CrystalFieldParameters":
