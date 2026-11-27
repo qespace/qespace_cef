@@ -8,12 +8,10 @@ Condon–Shortley phases (CONV-0005). The matrices of :math:`\hat{J}_x`,
 root of every matrix in the package. Each has the shape (2J+1, 2J+1).
 """
 
-import functools
-
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["J_x", "J_y", "J_z", "J_p", "J_m", "stevens_operator"]
+__all__ = ["J_x", "J_y", "J_z", "J_p", "J_m", "StevensOperators"]
 
 
 def _check_J(J: float) -> None:
@@ -419,64 +417,109 @@ _STEVENS = {
 }
 
 
-def stevens_operator(J: float, l: int, m: int) -> NDArray:  # noqa: E741
-    r"""The Stevens operator :math:`\hat{O}_l^m` of a J multiplet (CONV-0001).
+class StevensOperators:
+    r"""The Stevens operators :math:`\hat{O}_l^m` of one J multiplet (CONV-0001, ADR-0010).
 
     The operators of McPhase's table, for every rank l = 0 ... 6 and order
-    m = -l ... l; m < 0 is the sine type (e.g. ``(4, -3)``, v1's ``O4m3``).
-    They are built from the J matrices of this module (CONV-0005).
+    m = -l ... l; m < 0 is the sine type (e.g. ``(4, -3)``, v1's ``O4m3``),
+    built from the J matrices of this module (CONV-0005). Each operator is
+    built once, on first access, and returned read-only; so is each stack of
+    operators for a tuple of indices. There is one instance per J:
+    ``StevensOperators(J)`` returns it, so every ``Ion`` of the same J uses
+    the same operators and stacks.
 
     Parameters
     ----------
     J : float
         Total angular momentum quantum number, a non-negative multiple of 1/2.
-    l : int
-        Rank, 0 ... 6.
-    m : int
-        Order, -l ... l.
 
-    Returns
-    -------
-    ndarray, shape (2J+1, 2J+1)
-        The Hermitian matrix of the operator, dimensionless: real for
-        m >= 0, purely imaginary (complex dtype) for m < 0.
+    Attributes
+    ----------
+    J : float
+        The J of the multiplet.
 
     Raises
     ------
     ValueError
-        If (l, m) is not implemented, or J is not a non-negative multiple of
-        1/2.
+        If J is not a non-negative multiple of 1/2.
 
     Examples
     --------
-    >>> from qespace_cft.operators import stevens_operator
-    >>> stevens_operator(1, 2, 0).tolist()
+    >>> from qespace_cft.operators import StevensOperators
+    >>> ops = StevensOperators(1)
+    >>> ops[2, 0].tolist()
     [[1.0, 0.0, 0.0], [0.0, -2.0, 0.0], [0.0, 0.0, 1.0]]
+    >>> ops is StevensOperators(1.0), ops.stack([(2, 0), (2, 2)]).shape
+    (True, (2, 3, 3))
     """
-    key = (l, m)
-    if key not in _STEVENS:
-        raise ValueError(f"No Stevens operator (l, m) = {key!r}: l = 0 ... 6, m = -l ... l.")
-    return _STEVENS[key](_Jmatrices(J))
 
+    __slots__ = ("J", "_operators", "_stacks", "_J_matrices")
 
-@functools.lru_cache(maxsize=None)
-def _cached_operator(J: float, l: int, m: int) -> NDArray:  # noqa: E741
-    """stevens_operator(J, l, m), built once per (J, l, m) and read-only; for the Hamiltonians."""
-    operator = stevens_operator(J, l, m)
-    operator.flags.writeable = False
-    return operator
+    _instances: dict = {}
 
+    def __new__(cls, J: float):
+        _check_J(J)
+        key = float(J)
+        if key not in cls._instances:
+            instance = super().__new__(cls)
+            object.__setattr__(instance, "J", key)
+            object.__setattr__(instance, "_operators", {})
+            object.__setattr__(instance, "_stacks", {})
+            object.__setattr__(instance, "_J_matrices", None)
+            cls._instances[key] = instance
+        return cls._instances[key]
 
-def _operator_stack(J: float, indices: tuple) -> NDArray:
-    """The operators of ``indices`` stacked, shape (K, 2J+1, 2J+1), complex, read-only, cached."""
-    return _cached_stack(float(J), tuple(indices))
+    def __setattr__(self, attribute, value):
+        raise AttributeError(f"StevensOperators is immutable; cannot set {attribute!r}.")
 
+    def __delattr__(self, attribute):
+        raise AttributeError(f"StevensOperators is immutable; cannot delete {attribute!r}.")
 
-@functools.lru_cache(maxsize=None)
-def _cached_stack(J: float, indices: tuple) -> NDArray:
-    n = int(2 * J + 1)
-    stack = np.zeros((len(indices), n, n), dtype=complex)
-    for k, (l, m) in enumerate(indices):  # noqa: E741
-        stack[k] = _cached_operator(J, l, m)
-    stack.flags.writeable = False
-    return stack
+    def __repr__(self) -> str:
+        return f"StevensOperators({self.J})"
+
+    def __getitem__(self, index: tuple[int, int]) -> NDArray:
+        """The operator ``ops[l, m]``, shape (2J+1, 2J+1), dimensionless, read-only.
+
+        Hermitian: real for m >= 0, purely imaginary (complex dtype) for m < 0.
+
+        Raises
+        ------
+        ValueError
+            If (l, m) is not implemented.
+        """
+        key = tuple(index) if isinstance(index, tuple) else index
+        if key not in _STEVENS:
+            raise ValueError(f"No Stevens operator (l, m) = {index!r}: l = 0 ... 6, m = -l ... l.")
+        if key not in self._operators:
+            if self._J_matrices is None:
+                object.__setattr__(self, "_J_matrices", _Jmatrices(self.J))
+            operator = _STEVENS[key](self._J_matrices)
+            operator.flags.writeable = False
+            self._operators[key] = operator
+        return self._operators[key]
+
+    def stack(self, indices) -> NDArray[np.complex128]:
+        """The operators of ``indices`` stacked, shape (K, 2J+1, 2J+1), complex, read-only.
+
+        Built once per tuple of indices; ``stack(indices)[k]`` is ``self[indices[k]]``.
+
+        Parameters
+        ----------
+        indices : sequence of (int, int)
+            K pairs (l, m).
+
+        Raises
+        ------
+        ValueError
+            If an (l, m) is not implemented.
+        """
+        key = tuple(tuple(index) for index in indices)
+        if key not in self._stacks:
+            n = int(2 * self.J + 1)
+            stack = np.zeros((len(key), n, n), dtype=complex)
+            for k, index in enumerate(key):
+                stack[k] = self[index]
+            stack.flags.writeable = False
+            self._stacks[key] = stack
+        return self._stacks[key]

@@ -33,7 +33,7 @@ class CrystalFieldParameters:
     r"""A table of crystal-field parameter sets :math:`B_l^m` in one notation (ADR-0010).
 
     ``indices`` lists K pairs ``(l, m)``, each naming the operator
-    :math:`\hat{O}_l^m` of :func:`~qespace_cft.operators.stevens_operator`
+    :math:`\hat{O}_l^m` of :class:`~qespace_cft.operators.StevensOperators`
     (CONV-0001; m < 0 the sine type). ``values`` is one set, ``(K,)``, or N
     sets as rows, ``(N, K)``: column k is the parameter of ``indices[k]``.
     The values are stored in meV (CONV-0003), read-only, and the object is

@@ -11,6 +11,7 @@ from . import config, constants, operators, parameters
 from .ion import Ion
 from .ion_data import IonData
 from .observables import energies_in_field
+from .operators import StevensOperators
 from .parameters import CrystalFieldParameters
 
 __all__ = [
@@ -21,6 +22,7 @@ __all__ = [
     "IonData",
     "CrystalFieldParameters",
     "Ion",
+    "StevensOperators",
     "energies_in_field",
 ]
 

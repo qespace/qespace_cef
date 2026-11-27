@@ -447,5 +447,5 @@ def test_hamiltonians_equal_the_sum_over_operators_bit_for_bit(name, pars):
     for row, H in zip(ion.parameters.values, ion.hamiltonian):
         expected = np.zeros_like(H)
         for value, (l, m) in zip(row, ion.parameters.indices):  # noqa: E741
-            expected += value * cft.operators.stevens_operator(J, l, m)
+            expected += value * cft.StevensOperators(J)[l, m]
         assert np.array_equal(H, expected)

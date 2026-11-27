@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 from . import config
 from ._logging import get_logger
 from .ion_data import IonData
-from .operators import J_x, J_y, J_z, _operator_stack
+from .operators import J_x, J_y, J_z, StevensOperators
 from .parameters import CrystalFieldParameters
 
 __all__ = ["Ion"]
@@ -118,7 +118,7 @@ class Ion:
         n = int(2 * J + 1)
         # One product for all sets: H[..., i, j] = sum_k values[..., k] O_k[i, j], the
         # operators cached per J and (l, m) and stacked per indices.
-        stack = _operator_stack(J, self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
+        stack = StevensOperators(J).stack(self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
         values = self.parameters.values
         # einsum without BLAS sums over k in order, as the loop over indices did, so the
         # result is the same to the last bit; a BLAS product is not (its sums are reordered).
