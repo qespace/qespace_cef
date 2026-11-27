@@ -1,11 +1,12 @@
 r"""Observables of qespace_cft: functions of an ``Ion`` and the conditions of a data point.
 
 Every observable takes the ``Ion`` first, then its conditions (temperature,
-field, Q), then its settings (ADR-0011, ADR-0012). A condition is one value
-or rows, ``(M,)`` or ``(M, 3)``; all rows of one call have the same M, row k
-of each belonging to data point k. The result is ``[N] + [M] + core``: the set
-axis N if the parameter values were ``(N, K)``, the row axis M if any
-condition was given as rows, then the core axes.
+Q), then its settings (ADR-0011, ADR-0012); the field is the Ion's
+(ADR-0010). A condition is one value or rows, ``(M,)`` or ``(M, 3)``; all
+rows of one call have the same M, row k of each belonging to data point k.
+The result is ``[N] + [M] + core``: the Ion's axis N if it has one, the row
+axis M if any condition was given as rows, then the core axes. N and M are
+never paired, so a result holds N x M cores: its memory grows with both.
 """
 
 import numpy as np
@@ -14,9 +15,8 @@ from numpy.typing import ArrayLike, NDArray
 from . import constants as C
 from ._logging import get_logger
 from .ion import Ion
-from .operators import J_x, J_y, J_z
 
-__all__ = ["energies_in_field"]
+__all__ = ["boltzmann_population"]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -67,60 +67,68 @@ def _read_conditions(**conditions) -> tuple[dict, int | None, dict]:
     return arrays, next(iter(lengths.values()), None), read
 
 
-def energies_in_field(ion: Ion, Bxyz: ArrayLike) -> NDArray[np.float64]:
-    r"""The energies of the ion in a magnetic field, in meV.
+def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The thermal population of each eigenstate of the ion.
 
-    The eigenvalues, ascending, of
-    :math:`\mathcal{H} = \sum_{lm} B_l^m \hat{O}_l^m + g_J \mu_B \hat{\vec{J}} \cdot \vec{B}`,
-    the Zeeman term of CONV-0006 (moment :math:`-g_J \mu_B \vec{J}`; v1 has
-    the opposite sign, AUDIT P21), with the zero of CONV-0014: not shifted.
+    .. math:: p_n = \frac{1}{Z} e^{-(E_n - E_0)/k_B T}, \qquad Z = \sum_n e^{-(E_n - E_0)/k_B T},
+
+    the sum over all 2J+1 states, each degenerate state separately; the
+    energies :math:`E_n` are the Ion's (CONV-0014), :math:`E_0` the lowest,
+    which leaves :math:`p_n` unchanged and keeps the exponentials finite.
 
     Parameters
     ----------
     ion : Ion
-        The ion, one set or N sets.
-    Bxyz : array_like of float, shape (3,) or (M, 3)
-        Condition: the field in T, its xyz components in the local frame of
-        the J operators (CONV-0004); one vector or M rows.
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
 
     Returns
     -------
     ndarray of float, shape [N] + [M] + (2J+1,)
-        The energies of each set in each field, ascending.
+        The population of each state, in the order of ``ion.energies``;
+        it sums to 1 along the last axis. N x M x (2J+1) floats: 10^4
+        Hamiltonians at 10^3 temperatures of Ho3+ take 1.4 GB.
 
     Raises
     ------
     TypeError
         If ``ion`` is not an Ion.
     ValueError
-        If ``Bxyz`` is not ``(3,)`` or ``(M, 3)``, or not finite.
+        If ``temperature`` is not one value or ``(M,)``, not finite, or not
+        positive (ADR-0011, rule 5).
 
     Examples
     --------
     >>> import qespace_cft as cft
     >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
-    >>> cft.energies_in_field(ion, [[0, 0, 0], [0, 0, 1]]).shape
-    (2, 6)
+    >>> p = cft.boltzmann_population(ion, [2.0, 300.0])
+    >>> p.shape, p.sum(axis=-1).round(12).tolist()
+    ((2, 6), [1.0, 1.0])
     """
     if not isinstance(ion, Ion):
         raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
-    arrays, M, read = _read_conditions(Bxyz=(Bxyz, (3,)))
-    B = arrays["Bxyz"]
-    J = ion.ion_data.J
-    n = int(2 * J + 1)
-    J_free = np.array([J_x(J), J_y(J), J_z(J)])
-    zeeman = ion.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", B, J_free)  # [M] + (n, n)
-    H0 = ion.hamiltonian  # [N] + (n, n)
-    mean = np.trace(H0, axis1=-2, axis2=-1).real / n  # [N]; the Zeeman term is traceless
+    arrays, M, read = _read_conditions(temperature=(temperature, ()))
+    T = arrays["temperature"]
+    if np.any(T <= 0):
+        raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
+    E = ion.energies  # [N] + (n,), ascending
+    excitation = E - E[..., :1]  # [N] + (n,)
     if M is not None:
-        H0 = H0[..., np.newaxis, :, :]
-        mean = mean[..., np.newaxis]
-    # Solve H minus its mean and add it back, as the Ion does (CONV-0015).
-    values = np.linalg.eigvalsh(H0 + zeeman - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+        excitation = excitation[..., np.newaxis, :]  # [N] + (1, n)
+        T = T[:, np.newaxis]  # (M, 1)
+    weights = np.exp(-excitation / (C.k_B * T))  # [N] + [M] + (n,)
     _log.debug(
-        "energies_in_field: %s, %s; Bxyz %s",
-        "one set" if ion.parameters.values.ndim == 1 else f"{ion.parameters.values.shape[0]} sets",
+        "boltzmann_population: %s, %s; temperature %s",
+        _axis_text(ion),
         "no rows" if M is None else f"{M} rows",
-        read["Bxyz"],
+        read["temperature"],
     )
-    return values + mean[..., np.newaxis]
+    return weights / weights.sum(axis=-1, keepdims=True)
+
+
+def _axis_text(ion: Ion) -> str:
+    """For log messages: 'no axis N' or 'N Hamiltonians'."""
+    E = ion.energies
+    return "no axis N" if E.ndim == 1 else f"{E.shape[0]} Hamiltonians"

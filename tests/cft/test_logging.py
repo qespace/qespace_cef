@@ -229,17 +229,17 @@ def test_parameters_message_once_per_table(log_level, caplog):
 
 
 @pytest.mark.parametrize(
-    ("n_sets", "Bxyz", "message"),
+    ("n_sets", "temperature", "message"),
     [
-        (None, (0.0, 0.0, 1.0), "energies_in_field: one set, no rows; Bxyz one value"),
-        (12, np.zeros((30, 3)), "energies_in_field: 12 sets, 30 rows; Bxyz 30 rows"),
+        (None, 10.0, "boltzmann_population: no axis N, no rows; temperature one value"),
+        (12, np.ones(30), "boltzmann_population: 12 Hamiltonians, 30 rows; temperature 30 rows"),
     ],
 )
-def test_energies_in_field_logs_once_per_call(log_level, caplog, n_sets, Bxyz, message):
-    """One line per call: its sets, its rows and how each condition was read; nothing per point."""
+def test_boltzmann_population_logs_once_per_call(log_level, caplog, n_sets, temperature, message):
+    """One line per call: its axis N, its rows and how each condition was read; no time (F7)."""
     ion = _ion(n_sets)
     ion.energies
     log_level("DEBUG")
-    cft.energies_in_field(ion, Bxyz)
+    cft.boltzmann_population(ion, temperature)
     assert _messages(caplog, "observables") == [message]
     assert _ion_messages(caplog) == []  # the Ion was solved before: nothing again
