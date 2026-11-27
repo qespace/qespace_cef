@@ -52,7 +52,7 @@ The register of names:
 | Module | Names |
 |---|---|
 | `ion_data` | `IonData`: `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor`, `form_factor_coefficients` |
-| `parameters` | `CrystalFieldParameters`: `indices`, `values`, `notation`, `units`, `point_group`, `with_values`; `allowed` |
+| `parameters` | `CrystalFieldParameters`: `indices`, `values`, `notation`, `point_group`, `with_values`; `allowed` |
 | `ion` | `Ion`: `hamiltonian`, `energies`, `excitation_energies`, `eigenvectors`, `Jxyz`, `magnetic_moment`, `basis_labels`, `get_degeneracies`, `summary` |
 | `operators` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m`, `StevensOperators`: `J`, `stack` |
 | `observables` | `boltzmann_population`, `thermodynamics`, `magnetization`, `magnetization_exchange`, `susceptibility`, `scattering_weights`, `cross_section_crystal`, `cross_section_powder`; later `g_tensor` |
@@ -61,8 +61,10 @@ The register of names:
 | `tables` | private lookups (point groups, ions) |
 
 Arguments are named `ion`, `temperature`, `Bxyz`, `Qxyz`, `Qnorm`,
-`E_incident`, `u2`, `method`, `lam`, `conv_tol`, `max_iterations`,
-`set_index`, `show_eigenvectors`, `precision`, as their quantities.
+`E_incident`, `u2`, `units`, `method`, `lam`, `conv_tol`,
+`max_iterations`, `index`, `show_eigenvectors`, `precision`, as their
+quantities. `units` is the unit of the values given; they are stored in
+meV. `index` is the position along the `Ion`'s axis N.
 
 What each quantity is, its unit and sign, are the CONVs'; this ADR only
 names them.
