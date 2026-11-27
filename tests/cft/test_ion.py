@@ -1,7 +1,8 @@
-"""Tests of ``qespace_cft.Ion``, at zero field, for one or N parameter sets (ADR-0010, ADR-0011).
+"""Tests of ``qespace_cft.Ion`` in its crystal field and a field, with an axis N (ADR-0010, ADR-0011).
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005). The tests that
-need a field are in test_observables.py (energies_in_field).
+v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
+has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
+compared with v1 at -B.
 """
 
 import numpy as np
@@ -48,8 +49,11 @@ def _table(pars):
     )
 
 
-def _ion(name, pars):
-    return cft.Ion(cft.IonData(name), _table(pars))
+FIELDS = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.3, -0.5, 2.0), (5.0, 0.0, 0.0)]  # T
+
+
+def _ion(name, pars, Bxyz=(0.0, 0.0, 0.0)):
+    return cft.Ion(cft.IonData(name), _table(pars), Bxyz)
 
 
 def _v1(name, pars, field=(0.0, 0.0, 0.0)):
@@ -89,7 +93,10 @@ def test_n_sets_equal_v1_and_a_loop(name, pars):
     assert ion.eigenvectors.shape == (4, n, n) and ion.Jxyz.shape == (4, 3, n, n)
     for k, single in enumerate(singles):
         one, old = _ion(name, single), _v1(name, single)
-        assert np.array_equal(ion.hamiltonian[k], one.hamiltonian)
+        H_one = (
+            one.hamiltonian
+        )  # a BLAS product of (N, K) or (K,): equal to rtol, not bit for bit (F3)
+        assert np.abs(ion.hamiltonian[k] - H_one).max() <= cft.config.rtol * np.abs(H_one).max()
         assert (
             np.abs(ion.hamiltonian[k] - old.hamiltonian).max()
             <= 1e-14 * np.abs(old.hamiltonian).max()
@@ -133,10 +140,63 @@ def test_ion_is_immutable(attribute):
         delattr(ion, attribute)
 
 
-def test_ion_takes_no_field():
-    """The field is a condition of the observables, not of the Ion (ADR-0010, ADR-0012)."""
-    with pytest.raises(TypeError):
-        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]), (0.0, 0.0, 1.0))
+@pytest.mark.parametrize(
+    ("values", "Bxyz", "axis"),
+    [
+        ([1.0, 0.1], (0.0, 0.0, 1.0), ()),
+        ([[1.0, 0.1]] * 4, (0.0, 0.0, 1.0), (4,)),
+        ([1.0, 0.1], [(0.0, 0.0, b) for b in range(4)], (4,)),
+        ([[1.0, 0.1]], (0.0, 0.0, 1.0), (1,)),
+        ([1.0, 0.1], [(0.0, 0.0, 1.0)], (1,)),
+    ],
+)
+def test_axis_follows_the_form_of_values_and_field(values, Bxyz, axis):
+    """(K,) + (3,) no axis; (N, K) + (3,) and (K,) + (N, 3) axis N; (1, K) or (1, 3) an axis of 1."""
+    ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0), (4, 4)], values), Bxyz)
+    assert ion.hamiltonian.shape == axis + (6, 6) and ion.energies.shape == axis + (6,)
+
+
+@pytest.mark.parametrize("n_fields", [3, 4])
+def test_rows_of_both_values_and_field_raise(n_fields):
+    """(N, K) with (N, 3) or (L, 3): ValueError, also for equal lengths (ADR-0010)."""
+    p = cft.CrystalFieldParameters([(2, 0)], np.ones((3, 1)))
+    with pytest.raises(ValueError):
+        cft.Ion(cft.IonData("Ce"), p, np.zeros((n_fields, 3)))
+
+
+@pytest.mark.parametrize(
+    "Bxyz",
+    [1.0, [1.0, 0.0], [[0.0, 0.0]], np.zeros((2, 2, 3)), [0.0, np.nan, 0.0], [[np.inf, 0, 0]]],
+)
+def test_bad_field_raises(Bxyz):
+    """A field is (3,) or (N, 3), finite."""
+    with pytest.raises(ValueError):
+        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]), Bxyz)
+
+
+@pytest.mark.parametrize(
+    ("values", "Bxyz"), [([[1.0]], (0.0, 0.0, 1.0)), ([1.0], [(0.0, 0.0, 1.0)])]
+)
+def test_index_required_for_an_axis_of_one(values, Bxyz):
+    """(1, K) or (1, 3) give an axis of length 1: index is required, also for N = 1 (ADR-0011, rule 4)."""
+    ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], values), Bxyz)
+    with pytest.raises(ValueError):
+        ion.get_degeneracies()
+    with pytest.raises(ValueError):
+        ion.summary()
+    assert (
+        ion.get_degeneracies(index=0)
+        == _ion("Ce", {(2, 0): 1.0}, (0.0, 0.0, 1.0)).get_degeneracies()
+    )
+
+
+def test_field_is_a_read_only_copy():
+    field = np.array([0.0, 0.0, 1.0])
+    ion = _ion(*CASES[0], field)
+    field[2] = 99.0
+    assert ion.Bxyz.tolist() == [0.0, 0.0, 1.0]
+    with pytest.raises(ValueError):
+        ion.Bxyz[0] = 1.0
 
 
 # --- the eigensystem ----------------------------------------------------------
@@ -265,26 +325,26 @@ def test_get_degeneracies_of_one_set(name, pars):
     ion = _ion(name, table)
     for k, single in enumerate(singles):
         one = _ion(name, single).get_degeneracies()
-        mine = ion.get_degeneracies(set_index=k)
+        mine = ion.get_degeneracies(index=k)
         assert [d for _, d in mine] == [d for _, d in one]
         assert np.allclose([e for e, _ in mine], [e for e, _ in one], rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize("set_index", [None, 4, -1, 1.0, True, "0"])
-def test_set_index_required_and_checked_with_n_sets(set_index):
+@pytest.mark.parametrize("index", [None, 4, -1, 1.0, True, "0"])
+def test_index_required_and_checked_with_n_sets(index):
     ion = _ion("Ce", _sets(*CASES[0])[0])  # 4 sets
     with pytest.raises(ValueError):
-        ion.get_degeneracies(set_index=set_index)
+        ion.get_degeneracies(index=index)
     with pytest.raises(ValueError):
-        ion.summary(set_index=set_index)
+        ion.summary(index=index)
 
 
-def test_set_index_not_allowed_for_one_set():
+def test_index_not_allowed_without_the_axis():
     ion = _ion(*CASES[0])
     with pytest.raises(ValueError):
-        ion.get_degeneracies(set_index=0)
+        ion.get_degeneracies(index=0)
     with pytest.raises(ValueError):
-        ion.summary(set_index=0)
+        ion.summary(index=0)
 
 
 KRAMERS_IONS = ["Ce", "Nd", "Sm", "Dy", "Er", "Yb"]
@@ -435,12 +495,12 @@ def test_summary_of_one_set_equals_the_single_set_ion():
     table, singles = _sets(*CASES[0])
     ion = _ion("Ce", table)
     for k, single in enumerate(singles):
-        assert ion.summary(set_index=k, precision=6) == _ion("Ce", single).summary(precision=6)
+        assert ion.summary(index=k, precision=6) == _ion("Ce", single).summary(precision=6)
 
 
 @pytest.mark.parametrize(("name", "pars"), CASES)
-def test_hamiltonians_equal_the_sum_over_operators_bit_for_bit(name, pars):
-    """H of each of N sets is sum_k B_k O_k, summed in the order of the indices, to the last bit."""
+def test_hamiltonians_equal_the_sum_over_operators(name, pars):
+    """H of each of N sets is sum_k B_k O_k, to config.rtol of its largest element (a BLAS product, F3)."""
     table, _ = _sets(name, pars)
     ion = _ion(name, table)
     J = ion.ion_data.J
@@ -448,4 +508,95 @@ def test_hamiltonians_equal_the_sum_over_operators_bit_for_bit(name, pars):
         expected = np.zeros_like(H)
         for value, (l, m) in zip(row, ion.parameters.indices):  # noqa: E741
             expected += value * cft.StevensOperators(J)[l, m]
-        assert np.array_equal(H, expected)
+        assert np.abs(H - expected).max() <= cft.config.rtol * np.abs(expected).max()
+
+
+# --- in a field (CONV-0006, CONV-0014; v1 at -B, AUDIT P21) ------------------------------
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_field_rows_equal_v1_at_minus_B(name, pars):
+    """4 fields as rows: each Hamiltonian, its energies and level projectors equal v1's at -B."""
+    ion = _ion(name, pars, FIELDS)
+    assert ion.energies.shape[0] == len(FIELDS)
+    for k, B in enumerate(FIELDS):
+        old = _v1(name, pars, -np.asarray(B))
+        assert (
+            np.abs(ion.hamiltonian[k] - old.hamiltonian).max()
+            <= 1e-14 * np.abs(old.hamiltonian).max()
+        )
+        E = ion.energies[k]
+        assert np.abs(E - old.energies).max() <= 1e-12 * max(np.ptp(E), 1.0)
+        for s in _level_slices(E):
+            P = ion.eigenvectors[k][:, s] @ ion.eigenvectors[k][:, s].conj().T
+            P_v1 = old.eigenvectors[s].T @ old.eigenvectors[s].conj()
+            assert np.abs(P - P_v1).max() <= 1e-9
+
+
+@pytest.mark.parametrize("B", FIELDS[1:])
+@pytest.mark.parametrize(("name", "pars"), CASES[:2])
+def test_one_field_equals_v1_at_minus_B(name, pars, B):
+    ion, old = _ion(name, pars, B), _v1(name, pars, -np.asarray(B))
+    assert np.abs(ion.energies - old.energies).max() <= 1e-12 * max(np.ptp(old.energies), 1.0)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+@pytest.mark.parametrize("B", [0.5, 3.0])  # T
+def test_conv_0014_and_0006_free_ion_in_a_field(name, B):
+    """Free ion, B along +z: E_0 = -gJ muB J B (CONV-0014); its ground state has <J_z> = -J (CONV-0006)."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    assert ion.energies[0] == pytest.approx(-gJ * MU_B * J * B, rel=1e-12)
+    assert ion.Jxyz[2, 0, 0].real == pytest.approx(-J, rel=1e-12)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_hellmann_feynman(name, pars):
+    """dE_n/dB_z = gJ muB <n|J_z|n> for the non-degenerate states in a field (CONV-0006 sign)."""
+    B, h = np.array([0.3, -0.5, 2.0]), 1e-5  # T
+    E = _ion(name, pars, [B + [0, 0, h], B - [0, 0, h]]).energies
+    ion = _ion(name, pars, B)
+    expected = ion.ion_data.gJ * MU_B * np.diagonal(ion.Jxyz[2]).real
+    assert np.allclose(
+        (E[0] - E[1]) / (2 * h), expected, rtol=0, atol=1e-6 * np.abs(expected).max()
+    )
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_conv_0006_moment_along_a_large_field(name, pars):
+    """The ground-state moment along B approaches gJ J (muB) as the field grows; along B, not against it."""
+    direction = np.array([0.3, -0.5, 1.0]) / np.linalg.norm([0.3, -0.5, 1.0])
+    fields = np.outer([10.0, 100.0, 1e3, 1e4, 1e5], direction)  # T; cubic Pr needs 1e5 T for 1e-4
+    ion = _ion(name, pars, fields)
+    along = ion.magnetic_moment[:, 0] @ direction
+    target = ion.ion_data.gJ * ion.ion_data.J
+    deviation = np.abs(along - target) / target
+    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-4 and along[0] > 0
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_level_moments_and_degeneracies_in_a_field_equal_v1(name, pars):
+    """Per level in each field, the summed moment is minus v1's at -B; the levels equal v1's."""
+    ion = _ion(name, pars, FIELDS)
+    for k, B in enumerate(FIELDS):
+        old = _v1(name, pars, -np.asarray(B))
+        levels = ion.get_degeneracies(index=k)
+        assert [d for _, d in levels] == [d for _, d in old.get_degeneracies()]
+        start = 0
+        for _, d in levels:
+            s = slice(start, start + d)
+            assert np.allclose(
+                ion.magnetic_moment[k][s].sum(0), -old.magnetic_moment[s].sum(0), atol=1e-9
+            )
+            start += d
+
+
+def test_summary_in_a_field_equals_v1():
+    """Er3+ in a field: no degeneracy, one phase per state (CONV-0011, rule 3); equal to v1's at -B."""
+    name, pars, B = "Er", CASES[4][1], (0.1, 0.2, 0.3)
+    ion, old = _ion(name, pars, B), _v1(name, pars, -np.asarray(B))
+    labels = list(ion.basis_labels)
+    mine = _printed_basis(ion.summary(precision=12), labels)
+    theirs = _printed_basis(old.summary(precision=12), labels)
+    for a, b in zip(mine, theirs):
+        assert np.allclose(a, b, rtol=0, atol=1e-9)

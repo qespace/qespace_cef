@@ -136,8 +136,8 @@ def test_ion_messages_once_each(log_level, caplog):
     ion.Jxyz
     messages = _ion_messages(caplog)
     assert len(messages) == 3
-    assert messages[0] == "built Ion of Ce: J = 2.5, 12 sets"
-    assert messages[1].startswith("solved the Hamiltonians of 12 sets, size 6, in ")
+    assert messages[0] == "built Ion of Ce: J = 2.5, 12 parameter sets"
+    assert messages[1].startswith("solved the Hamiltonians of 12 Hamiltonians, size 6, in ")
     assert messages[2].startswith("built Jxyz of shape (12, 3, 6, 6): ") and messages[2].endswith(
         " MB"
     )
@@ -182,7 +182,7 @@ def test_without_logging_configured_our_handler_prints(log_level, capsys):
         lines[0]
         == "qespace_cft.parameters | DEBUG | parameters: 2 indices, one set, point group C1"
     )
-    assert lines[1] == "qespace_cft.ion | DEBUG | built Ion of Ce: J = 2.5, one set"
+    assert lines[1] == "qespace_cft.ion | DEBUG | built Ion of Ce: J = 2.5, one Hamiltonian"
 
 
 def test_without_logging_configured_none_prints_nothing(log_level, capsys):

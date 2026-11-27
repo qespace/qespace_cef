@@ -3,9 +3,10 @@ r"""The ion in its crystal field and a magnetic field (ADR-0005: v1's ``CEFion``
 import time
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from . import config
+from . import constants as C
 from ._logging import get_logger
 from .ion_data import IonData
 from .operators import J_x, J_y, J_z, StevensOperators
@@ -22,20 +23,25 @@ def _read_only(array: np.ndarray) -> np.ndarray:
 
 
 class Ion:
-    r"""A rare-earth ion in its crystal field, at zero field, for one or N parameter sets.
+    r"""A rare-earth ion in its crystal field and a magnetic field (ADR-0010).
 
     The Hamiltonian of the ground J multiplet is
 
-    .. math:: \mathcal{H} = \sum_{lm} B_l^m \hat{O}_l^m,
+    .. math:: \mathcal{H} = \sum_{lm} B_l^m \hat{O}_l^m + g_J \mu_B \hat{\vec{J}} \cdot \vec{B},
 
-    with the Stevens operators of CONV-0001, in the basis
-    :math:`|J\rangle, \dots, |-J\rangle` of CONV-0005, in meV. The field
-    is not part of the ``Ion``: it is a condition of the observables that
-    depend on it (ADR-0010, ADR-0012).
+    with the Stevens operators of CONV-0001 and the Zeeman term of
+    CONV-0006 (the moment :math:`-g_J \mu_B \vec{J}`; v1 has the opposite
+    sign, AUDIT P21), in the basis :math:`|J\rangle, \dots, |-J\rangle`
+    of CONV-0005, in meV.
 
-    Every array has the set axis N first if the parameter values were
-    ``(N, K)``, and none if they were ``(K,)``, then its core axes
-    (ADR-0011): ``[N] + core``.
+    At most one of the parameter values and the field has rows, ``(N, K)``
+    or ``(N, 3)``; the rows of that one are the ``Ion``'s N Hamiltonians.
+    Every array then has the axis N first, and none if neither has rows
+    (ADR-0011): ``[N] + core``. Whether the axis is there follows the form
+    of the input, never its length: ``(1, K)`` or ``(1, 3)`` give N = 1. A
+    calculation over both several sets and several fields is one ``Ion``
+    per field. The crystal-field part is built once, the Zeeman term added
+    for each field.
 
     An ``Ion`` is immutable (ADR-0010): its inputs are checked when it is
     built; what is derived from them is computed on first access, cached
@@ -46,48 +52,78 @@ class Ion:
     ion_data : IonData
         The free ion.
     parameters : CrystalFieldParameters
-        The crystal-field parameters, one set or N sets.
+        The crystal-field parameters, one set ``(K,)`` or N sets ``(N, K)``.
+    Bxyz : array_like of float, shape (3,) or (N, 3), optional
+        The field B in T, its xyz components in the local frame of the J
+        operators (CONV-0004); one vector or N rows. Default ``(0, 0, 0)``.
 
     Attributes
     ----------
     ion_data : IonData
     parameters : CrystalFieldParameters
+    Bxyz : ndarray of float, shape (3,) or (N, 3)
+        Read-only copy of the field, in T.
     hamiltonian : ndarray of complex, shape [N] + (2J+1, 2J+1)
-        The Hamiltonian in meV, in the free-ion basis (CONV-0005).
+        The Hamiltonians in meV, in the free-ion basis (CONV-0005).
 
     Raises
     ------
     TypeError
         If ``ion_data`` or ``parameters`` has the wrong type.
+    ValueError
+        If ``Bxyz`` is not ``(3,)`` or ``(N, 3)``, or not finite; or if both
+        the parameter values and the field have rows, also of equal length.
 
     Examples
     --------
-    Ce3+ with ``B20`` alone has three Kramers doublets:
+    Ce3+ with ``B20`` alone has three Kramers doublets; a field splits them:
 
     >>> import qespace_cft as cft
-    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
-    >>> ion.hamiltonian.shape, ion.get_degeneracies()
-    ((6, 6), [[-8.0, 2], [-2.0, 2], [10.0, 2]])
+    >>> p = cft.CrystalFieldParameters([(2, 0)], [1.0])
+    >>> cft.Ion(cft.IonData("Ce"), p).get_degeneracies()
+    [[-8.0, 2], [-2.0, 2], [10.0, 2]]
+    >>> cft.Ion(cft.IonData("Ce"), p, [[0, 0, 0], [0, 0, 1]]).energies.shape
+    (2, 6)
     """
 
-    __slots__ = ("ion_data", "parameters", "_cache")
+    __slots__ = ("ion_data", "parameters", "Bxyz", "_axis", "_cache")
 
-    def __init__(self, ion_data: IonData, parameters: CrystalFieldParameters):
+    def __init__(
+        self,
+        ion_data: IonData,
+        parameters: CrystalFieldParameters,
+        Bxyz: ArrayLike = (0.0, 0.0, 0.0),
+    ):
         if not isinstance(ion_data, IonData):
             raise TypeError(f"ion_data must be an IonData, got {type(ion_data).__name__}.")
         if not isinstance(parameters, CrystalFieldParameters):
             raise TypeError(
                 f"parameters must be a CrystalFieldParameters, got {type(parameters).__name__}."
             )
+        B = np.array(Bxyz, dtype=float)
+        if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
+            raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
+        if not np.all(np.isfinite(B)):
+            raise ValueError("Bxyz must be finite.")
+        value_rows, field_rows = parameters.values.ndim == 2, B.ndim == 2
+        if value_rows and field_rows:
+            raise ValueError(
+                "At most one of the parameter values and the field may have rows: "
+                f"values {parameters.values.shape}, Bxyz {B.shape}. Build one Ion per field."
+            )
+        axis = parameters.values.shape[:1] if value_rows else B.shape[:1] if field_rows else ()
+        B.flags.writeable = False
         object.__setattr__(self, "ion_data", ion_data)
         object.__setattr__(self, "parameters", parameters)
+        object.__setattr__(self, "Bxyz", B)
+        object.__setattr__(self, "_axis", axis)
         object.__setattr__(self, "_cache", {})
-        _log.debug("built Ion of %s: J = %s, %s", ion_data.name, ion_data.J, _sets_text(self._sets))
-
-    @property
-    def _sets(self) -> tuple[int, ...]:
-        """The set axis: (N,) for values (N, K), () for values (K,)."""
-        return self.parameters.values.shape[:-1]
+        _log.debug(
+            "built Ion of %s: J = %s, %s",
+            ion_data.name,
+            ion_data.J,
+            _axis_text(axis, "parameter sets" if value_rows else "fields"),
+        )
 
     def __setattr__(self, attribute, value):
         raise AttributeError(f"Ion is immutable; cannot set {attribute!r}.")
@@ -116,16 +152,15 @@ class Ion:
     def _build_hamiltonian(self) -> NDArray[np.complex128]:
         J = self.ion_data.J
         n = int(2 * J + 1)
-        # One product for all sets: H[..., i, j] = sum_k values[..., k] O_k[i, j], the
-        # operators cached per J and (l, m) and stacked per indices.
+        # The crystal-field part, once: one BLAS product of the values (K,) or (N, K)
+        # with the operators of the indices, stacked once per J (StevensOperators).
         stack = StevensOperators(J).stack(self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
         values = self.parameters.values
-        # einsum without BLAS sums over k in order, as the loop over indices did, so the
-        # result is the same to the last bit; a BLAS product is not (its sums are reordered).
-        real = np.einsum("...k,kx->...x", values, stack.real)
-        imag = np.einsum("...k,kx->...x", values, stack.imag)
-        H = real + 1j * imag  # [N] + (n^2,)
-        return _read_only(np.ascontiguousarray(H).reshape(self._sets + (n, n)))
+        H_cef = values @ stack.real + 1j * (values @ stack.imag)
+        H_cef = H_cef.reshape(values.shape[:-1] + (n, n))
+        # The Zeeman term +gJ muB J.B (CONV-0006), for each field; one of the two has rows.
+        zeeman = self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self.Bxyz, self._J_free())
+        return _read_only(H_cef + zeeman)
 
     # --- the eigensystem, computed on first access -----------------------------
 
@@ -143,7 +178,7 @@ class Ion:
         values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
         _log.debug(
             "solved the Hamiltonians of %s, size %d, in %.3g s",
-            _sets_text(self._sets),
+            _axis_text(self._axis, "Hamiltonians"),
             n,
             time.perf_counter() - start,
         )
@@ -226,28 +261,28 @@ class Ion:
             return tuple(f"|{int(m)}>" for m in m_values)
         return tuple(f"|{int(2 * m)}/2>" for m in m_values)
 
-    def _one_set(self, set_index) -> tuple:
-        """The index of one set into the arrays: () without a set axis, (set_index,) with one."""
-        if self._sets == ():
-            if set_index is not None:
+    def _one(self, index) -> tuple:
+        """The position along the axis N: () without the axis, (index,) with it (ADR-0011, rule 4)."""
+        if self._axis == ():
+            if index is not None:
                 raise ValueError(
-                    "The parameters are one set (values (K,)): set_index must be None."
+                    "The Ion has no axis N (no rows of values or field): index must be None."
                 )
             return ()
-        n = self._sets[0]
+        n = self._axis[0]
         if (
-            set_index is None
-            or isinstance(set_index, bool)
-            or not isinstance(set_index, (int, np.integer))
-            or not 0 <= set_index < n
+            index is None
+            or isinstance(index, bool)
+            or not isinstance(index, (int, np.integer))
+            or not 0 <= index < n
         ):
             raise ValueError(
-                f"With {n} parameter sets, set_index must be an integer 0 ... {n - 1}, got {set_index!r}."
+                f"The Ion has an axis N of {n}: index must be an integer 0 ... {n - 1}, got {index!r}."
             )
-        return (int(set_index),)
+        return (int(index),)
 
-    def get_degeneracies(self, set_index: int | None = None) -> list[list]:
-        """The levels of CONV-0015 of one set and their degeneracies.
+    def get_degeneracies(self, index: int | None = None) -> list[list]:
+        """The levels of CONV-0015 of one Hamiltonian and their degeneracies.
 
         The ``energies`` are grouped into levels with the tolerance
         ``rtol * max(max E - min E, E_floor)`` from :mod:`qespace_cft.config`,
@@ -255,9 +290,10 @@ class Ion:
 
         Parameters
         ----------
-        set_index : int, optional
-            The set, 0 ... N-1, when the parameters hold N sets; ``None``
-            (default) when they hold one, without a set axis (ADR-0012).
+        index : int, optional
+            The position along the axis N, 0 ... N-1, required whenever the
+            Ion has that axis, also for N = 1; ``None`` (default) without it
+            (ADR-0011, rule 4; ADR-0013).
 
         Returns
         -------
@@ -268,18 +304,18 @@ class Ion:
         Raises
         ------
         ValueError
-            If ``set_index`` is missing with N sets, given without a set
-            axis, or out of range.
+            If ``index`` is missing with the axis N, given without it, or out
+            of range.
         """
-        E = self.energies[self._one_set(set_index)]
+        E = self.energies[self._one(index)]
         return [[float(np.mean(E[s])), s.stop - s.start] for s in _levels(E)]
 
     # --- the level scheme as text ---------------------------------------------
 
     def summary(
-        self, set_index: int | None = None, show_eigenvectors: bool = True, precision: int = 3
+        self, index: int | None = None, show_eigenvectors: bool = True, precision: int = 3
     ) -> str:
-        """The level scheme of one set as text: levels, degeneracies, states.
+        """The level scheme of one Hamiltonian as text: levels, degeneracies, states.
 
         The levels are measured from the ground state, whose energy
         ``energies[0]`` is in the first line (CONV-0014), and grouped by
@@ -290,8 +326,8 @@ class Ion:
         1. J_z is diagonalised inside the level, states ordered by <J_z>
            ascending; where J_z is degenerate there (within
            ``config.rtol * J``), J_x and then J_y inside that subspace.
-        2. Half-integer J and no parameter of odd rank (a Hamiltonian even
-           under time reversal; the Ion is at zero field): each state with <J_z> < 0
+        2. Half-integer J, zero field and no parameter of odd rank (a
+           Hamiltonian even under time reversal): each state with <J_z> < 0
            gets the phase that makes its largest component real and positive,
            and its partner is its time reverse, Θ|m> = (-1)^(J-m) |-m>
            followed by complex conjugation.
@@ -302,9 +338,9 @@ class Ion:
 
         Parameters
         ----------
-        set_index : int, optional
-            The set, 0 ... N-1, when the parameters hold N sets; ``None``
-            (default) when they hold one (ADR-0012).
+        index : int, optional
+            The position along the axis N, 0 ... N-1, required whenever the
+            Ion has that axis; ``None`` (default) without it.
         show_eigenvectors : bool, optional
             If True (default), list the states under each level.
         precision : int, optional
@@ -319,8 +355,8 @@ class Ion:
         Raises
         ------
         ValueError
-            If ``set_index`` is missing with N sets, given without a set
-            axis, or out of range.
+            If ``index`` is missing with the axis N, given without it, or out
+            of range.
 
         Warnings
         --------
@@ -329,13 +365,18 @@ class Ion:
         rule 1 does not fix the basis, and the printed states there remain
         an arbitrary basis of the level.
         """
-        point = self._one_set(set_index)
+        point = self._one(index)
         J = self.ion_data.J
-        values = self.parameters.values[point]  # (K,), this set
+        values = (
+            self.parameters.values[point]
+            if self.parameters.values.ndim == 2
+            else self.parameters.values
+        )
+        field = self.Bxyz[point] if self.Bxyz.ndim == 2 else self.Bxyz
         odd_rank = any(
             rank % 2 == 1 and values[k] != 0 for k, (rank, _) in enumerate(self.parameters.indices)
         )
-        kramers = J % 1 == 0.5 and not odd_rank
+        kramers = J % 1 == 0.5 and not np.any(field) and not odd_rank
         cutoff = 10.0**-precision * (1 - config.rtol)
         E = self.energies[point]
         U = self.eigenvectors[point]
@@ -409,9 +450,9 @@ def _canonical_basis(states: np.ndarray, J: float, kramers: bool) -> np.ndarray:
     return states
 
 
-def _sets_text(sets: tuple) -> str:
-    """'one set' for no set axis, 'N sets' for a set axis of N (for log messages)."""
-    return "one set" if sets == () else f"{sets[0]} sets"
+def _axis_text(axis: tuple, what: str = "Hamiltonians") -> str:
+    """For log messages: 'one Hamiltonian' without the axis N, else 'N <what>'."""
+    return "one Hamiltonian" if axis == () else f"{axis[0]} {what}"
 
 
 def _levels(energies: np.ndarray) -> list[slice]:
