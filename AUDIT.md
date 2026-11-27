@@ -32,6 +32,7 @@ from `747c871` and does not depend on what changed since.
 | P14 | data, rule | `Ion` table | The values (J, gJ, α, β, γ, form factors) have no source next to them (CLAUDE.md 3.2.2); the generator named "Czech guys" and "J.P. Brown" | read | Cite Stevens (1952) / Hutchings (1964) for α, β, γ and the ILL / ITC Vol. C tables (with DOI) for the form factors |
 | P17 | bug | `observables.gtensor` | The z column uses `\|<0\|J_α\|0>\|`. The `abs()` makes even `G = g gᵀ` depend on the basis inside the doublet, so the principal g values are wrong in a general basis. (From the maintainer's notes: "I feel implementation of `gtensor` is wrong") | Ce, 5 random bases of the ground doublet: the spread of g gᵀ is 2.93 (`B20=1`) and 2.15 (low symmetry) with the code's formula, 4e-15 with `g_αβ = gJ Tr(P J_α σ_β)`. For `B20=1` the principal values of the latter are 0.857, 2.571, 2.571 (correct). Run on `610c884` | `g_αβ = gJ Tr(P J_α σ_β)` over the doublet, reported as G or principal values (P4); the convention with C7; non-Kramers doublets need their own treatment |
 | P21 | convention | `CEFion` (Zeeman term), `CEFion.magnetic_moment`, `magnetization`, `magnetization_exchange`, `susceptibility(method='magnetization')` | The code uses the moment-parallel convention, `−gJ μB J·B` and the moment `+gJ μB <J>`; the draft CONV-0006 takes the electron's sign, `+gJ μB J·B` and `−gJ μB <J>` | read (ARCHITECTURE.md, Physics conventions) | Flip both signs in one change, with CONV-0006's tests; energies, M along B, χ and the cross sections stay, ⟨J⟩ and the eigenvectors in a field become their time-reversed partners. Done in v2: `qespace_cft.Ion` (`feat/v2-ion`) takes CONV-0006's sign; v1 keeps its own until 2.0, when `qespace_cef` is removed |
+| P22 | convention | `susceptibility` (v1) | v1 returns χ at zero field whatever field the ion was solved in; the draft CONV-0016 defines χ at the ion's field, with the term `−<J_α><J_β>/(k_B T)` | read (ARCHITECTURE.md, Observables; CHANGELOG.md) | Accepted 2026-11-27: v1 keeps its own until 2.0, when `qespace_cef` is removed; v2 follows CONV-0016. At B = 0 the two agree |
 
 ## 2. Documentation against behaviour
 
@@ -87,6 +88,7 @@ names its ID (CLAUDE.md 6.6).
 | CONV-0015 degenerate levels (supersedes CONV-0008) | accepted | – (the tolerance `rtol · max(max E − min E, E_floor)`) | P4 |
 | CONV-0011 canonical basis | accepted | – (J_z inside the level, J_x then J_y, Kramers partners by time reversal for a time-even Hamiltonian; integer-J levels unpaired until the irreps replace it) | the eigenvectors `summary` prints |
 | CONV-0013 susceptibility (supersedes CONV-0009) | accepted | – | P21 (the finite-difference test with the moment of CONV-0006) |
+| CONV-0016 susceptibility in a field (supersedes CONV-0013) | draft | the term `−<J_α><J_β>/(k_B T)` against Jensen and Mackintosh, Eq. (2.1.18) | P22 |
 | CONV-0014 energies and excitations (supersedes CONV-0010, CONV-0012) | accepted | – | A16 |
 | CONV-0002 vectors and matrices | accepted | – (vectors as columns, `U_mn = <m\|n>`) | – |
 | C7 g-tensor | no draft | its definition from the ground doublet, what is returned, non-Kramers doublets | P4, P17 |
