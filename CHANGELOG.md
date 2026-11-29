@@ -10,7 +10,10 @@
   `with_values(values)`, stored in meV without a `units` attribute;
   `Ion(ion_data, parameters, Bxyz)` takes the field `(3,)` or `(N, 3)` in
   T, the values or the field with rows (not both) giving the axis N, its
-  arrays `[N] + core`; `get_degeneracies` and `summary` take `index`; the
+  arrays `[N] + core`, with `values` and `Bxyz` of every row and a `repr`
+  naming the rows; `get_degeneracies` and `summary` take `index`, and
+  `summary` prints the row's values and field; rows of length 0 are an
+  error; the
   crystal-field part is one BLAS product, equal to the sum over the
   indices to `config.rtol`; `StevensOperators(J)` replaces
   `stevens_operator`, one instance per J, its operators and stacks built
