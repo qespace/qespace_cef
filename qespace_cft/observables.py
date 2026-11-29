@@ -14,11 +14,12 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from . import config
 from . import constants as C
 from ._logging import get_logger
 from .ion import Ion
 
-__all__ = ["boltzmann_population", "thermodynamics", "magnetization"]
+__all__ = ["boltzmann_population", "thermodynamics", "magnetization", "susceptibility"]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -293,6 +294,115 @@ def magnetization(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     if thermal.M is not None:
         moment = moment[..., np.newaxis, :, :]  # [N] + (1, n, 3)
     return np.einsum("...n,...na->...a", thermal.p, moment)
+
+
+def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The single-ion susceptibility at the Ion's field, in μB/T (draft CONV-0016).
+
+    The isothermal, differential response :math:`\chi_{\alpha\beta} =
+    \partial M_\alpha / \partial B_\beta` at the field of each Hamiltonian:
+
+    .. math::
+
+        \chi_{\alpha\beta} = g_J^2 \mu_B^2 \Big[ \sum_{n,m} W_{nm}\,
+            \mathrm{Re}\,\langle n|\hat{J}_\alpha|m\rangle\langle m|\hat{J}_\beta|n\rangle
+            - \frac{\langle J_\alpha\rangle \langle J_\beta\rangle}{k_B T} \Big],
+        \qquad
+        W_{nm} = \begin{cases}
+            p_n / k_B T & E_m = E_n \\
+            (p_n - p_m) / (E_m - E_n) & E_m \ne E_n
+        \end{cases}
+
+    with :math:`\langle J_\alpha\rangle = \sum_n p_n \langle n|\hat{J}_\alpha|n\rangle`,
+    the populations of :func:`boltzmann_population`, both sums over all
+    2J+1 states, and :math:`E_m = E_n` for two states of one level of
+    CONV-0015. The van Vleck weight is evaluated as
+    :math:`p_n (1 - e^{-(E_m - E_n)/k_B T}) / (E_m - E_n)` on the pairs
+    :math:`E_m > E_n`, with ``expm1``, and mirrored. The Curie terms of
+    n = m and the term in :math:`\langle J\rangle` are summed together, as
+    the same sum :math:`\sum_n p_n (J_{\alpha,nn} - \langle J_\alpha\rangle)
+    (J_{\beta,nn} - \langle J_\beta\rangle) / k_B T` (the populations sum to
+    1), so they don't cancel at low T in a field. At B = 0,
+    :math:`\langle J\rangle = 0` and this is CONV-0013's. It is dM/dB,
+    not M/B. CONV-0016 is a draft: its term in :math:`\langle J\rangle` is
+    still to be checked against Jensen and Mackintosh, Eq. (2.1.18).
+
+    Along a unit vector n, ``n @ chi @ n``; the powder average
+    ``np.trace(chi, axis1=-2, axis2=-1) / 3``.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (3, 3)
+        :math:`\chi_{\alpha\beta}` in μB/T per ion, α the component of the
+        moment and β that of the field, in the local frame (CONV-0004);
+        real and symmetric. Its weights take N x M x (2J+1)^2 floats: 10^4
+        Hamiltonians of Ho3+ at 10^2 temperatures, 230 MB.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion at zero field obeys Curie's law,
+    :math:`\chi = g_J^2 \mu_B J(J+1) / 3 k_B T`, 0.1439 μB/T at 10 K:
+
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> chi = cft.susceptibility(ion, 10.0)
+    >>> chi.shape, round(float(chi[2, 2]), 4), float(chi[0, 1])
+    ((3, 3), 0.1439, 0.0)
+    """
+    thermal = _thermal(ion, temperature, "susceptibility")
+    E, p, kT = thermal.E, thermal.p, thermal.kT[..., np.newaxis]  # kT: [M] + (1, 1)
+    n = E.shape[-1]
+    Jxyz = ion.Jxyz  # [N] + (3, n, n), <n|J_a|m>
+    # The degenerate pairs: two states of one level of CONV-0015, for each Hamiltonian.
+    spread = ion.energies[..., -1] - ion.energies[..., 0]  # [N]
+    tolerance = config.rtol * np.maximum(spread, config.E_floor)
+    gaps = np.diff(ion.energies, axis=-1) > tolerance[..., np.newaxis]  # [N] + (n-1,)
+    level = np.concatenate([np.zeros(gaps.shape[:-1] + (1,), int), np.cumsum(gaps, -1)], -1)
+    degenerate = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (n, n)
+    jumps = ion.excitation_energies  # [N] + (n, n), [n, m] = E_m - E_n
+    up = (jumps > 0) & ~degenerate  # the van Vleck pairs E_m > E_n; their mirrors E_m < E_n
+    curie = degenerate & ~np.eye(n, dtype=bool)  # n = m apart: summed with the term in <J>
+    if thermal.M is not None:
+        curie, jumps, up = (a[..., np.newaxis, :, :] for a in (curie, jumps, up))
+    p_n = p[..., :, np.newaxis]  # [N] + [M] + (n, 1)
+    jumps_up = np.where(up, jumps, 1.0)  # > 0 where used: expm1 of a negative number
+    w_up = np.where(up, p_n * -np.expm1(-jumps_up / kT) / jumps_up, 0.0)
+    W = np.where(curie, p_n / kT, 0.0) + w_up + np.swapaxes(w_up, -1, -2)
+    # Re(<n|J_a|m><m|J_b|n>) = Re(J_a[n, m] conj(J_b[n, m])), Hermitian J_b: [N] + (n^2, 9)
+    pairs = np.einsum("...anm,...bnm->...nmab", Jxyz, Jxyz.conj()).real.reshape(
+        Jxyz.shape[:-3] + (n * n, 9)
+    )
+    W_flat = W.reshape(W.shape[:-2] + (n * n,))
+    if thermal.M is None:
+        chi = (W_flat[..., np.newaxis, :] @ pairs)[..., 0, :]  # [N] + (9,)
+    else:
+        chi = W_flat @ pairs  # [N] + (M, n^2) @ [N] + (n^2, 9) = [N] + (M, 9)
+    chi = chi.reshape(chi.shape[:-1] + (3, 3))
+    # The Curie terms n = m minus the term in <J> (CONV-0016), as one sum:
+    # sum_n p_n J_a,nn J_b,nn - <J_a><J_b> = sum_n p_n (J_a,nn - <J_a>)(J_b,nn - <J_b>).
+    diagonal = np.diagonal(Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, n)
+    if thermal.M is not None:
+        diagonal = diagonal[..., np.newaxis, :, :]  # [N] + (1, 3, n)
+    mean_J = np.einsum("...n,...an->...a", p, diagonal)  # [N] + [M] + (3,); 0 at B = 0
+    deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, n)
+    chi = chi + np.einsum("...n,...an,...bn->...ab", p, deviation, deviation) / kT
+    return ion.ion_data.gJ**2 * C.mu_B * chi
 
 
 def _axis_text(ion: Ion) -> str:
