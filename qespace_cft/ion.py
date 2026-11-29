@@ -165,6 +165,41 @@ class Ion:
             return f"Ion({self.ion_data!r}, {self._axis[0]} {self._rows})"
         return f"Ion({self.ion_data!r}, {self.parameters!r}, Bxyz={_floats(self.Bxyz)})"
 
+    def with_field(self, Bxyz: ArrayLike) -> "Ion":
+        """A new ``Ion`` of the same ``ion_data`` and ``parameters`` in the field ``Bxyz``.
+
+        The field is checked as the constructor's (ADR-0010): ``(3,)`` or
+        ``(N, 3)`` in T, finite, with rows only if the parameter values have
+        none. This ``Ion`` is unchanged; the new one shares its inputs and
+        the operators of ``StevensOperators``, and computes its own
+        eigensystem on first access.
+
+        Parameters
+        ----------
+        Bxyz : array_like of float, shape (3,) or (N, 3)
+            The field B in T, in the local frame of the J operators
+            (CONV-0004).
+
+        Returns
+        -------
+        Ion
+            Equal to ``Ion(self.ion_data, self.parameters, Bxyz)``.
+
+        Raises
+        ------
+        ValueError
+            As the constructor, for a bad field or rows of both values and
+            field.
+
+        Examples
+        --------
+        >>> import qespace_cft as cft
+        >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
+        >>> ion.with_field([[0, 0, 1], [0, 0, 2]])
+        Ion(IonData('Ce'), 2 fields)
+        """
+        return Ion(self.ion_data, self.parameters, Bxyz)
+
     def _cached(self, name, build):
         if name not in self._cache:
             self._cache[name] = build()

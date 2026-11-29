@@ -268,6 +268,62 @@ def test_summary_of_a_row_prints_its_values_and_field():
         assert text == by_fields[k].summary(index=k)
 
 
+# --- with_field (ADR-0010) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("Bxyz", [(0.3, -0.5, 2.0), FIELDS, [(0.0, 0.0, 1.0)]])
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_with_field_equals_a_new_ion_bit_for_bit(name, pars, Bxyz):
+    """with_field(B) equals Ion(ion_data, parameters, B) to the last bit; the old Ion unchanged."""
+    ion = _ion(name, pars)
+    H_before, E_before = ion.hamiltonian.copy(), ion.energies.copy()
+    new = ion.with_field(Bxyz)
+    ref = cft.Ion(ion.ion_data, ion.parameters, Bxyz)
+    assert new is not ion and new.ion_data is ion.ion_data and new.parameters is ion.parameters
+    for a in ("hamiltonian", "energies", "eigenvectors", "Jxyz", "Bxyz", "values"):
+        assert np.array_equal(getattr(new, a), getattr(ref, a)), a
+    assert repr(new) == repr(ref)
+    assert ion.Bxyz.tolist() == [0.0, 0.0, 0.0]
+    assert np.array_equal(ion.hamiltonian, H_before) and np.array_equal(ion.energies, E_before)
+
+
+@pytest.mark.parametrize(
+    "Bxyz", [np.zeros((3, 3)), np.zeros((4, 3)), [1.0, 0.0], np.zeros((0, 3)), [0.0, np.nan, 0.0]]
+)
+def test_with_field_checks_as_the_constructor(Bxyz):
+    """Rows of both sets and fields raise, as do bad fields, as in the constructor."""
+    ion = _ion("Ce", _sets(*CASES[0])[0])  # 4 sets
+    with pytest.raises(ValueError) as from_with_field:
+        ion.with_field(Bxyz)
+    with pytest.raises(ValueError) as from_constructor:
+        cft.Ion(ion.ion_data, ion.parameters, Bxyz)
+    assert str(from_with_field.value) == str(from_constructor.value)
+
+
+def test_with_field_of_n_sets_in_one_field():
+    table, _ = _sets(*CASES[0])
+    new = _ion("Ce", table).with_field((0.0, 0.0, 1.0))
+    assert new.energies.shape == (4, 6) and new.Bxyz.shape == (4, 3)
+    assert repr(new) == "Ion(IonData('Ce'), 4 parameter sets)"
+
+
+def test_with_field_shares_the_stack_of_stevens_operators():
+    """The new Ion uses the one stack of its indices (ADR-0010).
+
+    Reads the private cache: the sharing has no public trace.
+    """
+    indices = [(6, -2), (4, -1)]  # used by no other test, so the stack is new here
+    ion = cft.Ion(cft.IonData("Dy"), cft.CrystalFieldParameters(indices, [1e-5, 1e-3]))
+    ion.hamiltonian
+    ops = cft.StevensOperators(ion.ion_data.J)
+    stack = ops._stacks[tuple(indices)]
+    ion.with_field(FIELDS).hamiltonian
+    assert (
+        ops._stacks[tuple(indices)] is stack
+        and len([k for k in ops._stacks if k == tuple(indices)]) == 1
+    )
+
+
 def test_field_is_a_read_only_copy():
     field = np.array([0.0, 0.0, 1.0])
     ion = _ion(*CASES[0], field)
