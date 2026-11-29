@@ -22,6 +22,28 @@ def _read_only(array: np.ndarray) -> np.ndarray:
     return array
 
 
+def _checked_field(Bxyz: ArrayLike, values: np.ndarray) -> np.ndarray:
+    """The field as a read-only float copy, (3,) or (N, 3), checked against the values.
+
+    ValueError if it is not (3,) or (N, 3), has no rows, is not finite, or has
+    rows while the values ``(K,)`` or ``(N, K)`` have rows too (ADR-0010).
+    """
+    B = np.array(Bxyz, dtype=float)
+    if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
+        raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
+    if B.shape[0] == 0:
+        raise ValueError("Bxyz has no rows, shape (0, 3): give (3,) or (N, 3), N >= 1.")
+    if not np.all(np.isfinite(B)):
+        raise ValueError("Bxyz must be finite.")
+    if values.ndim == 2 and B.ndim == 2:
+        raise ValueError(
+            "At most one of the parameter values and the field may have rows: "
+            f"values {values.shape}, Bxyz {B.shape}. Build one Ion per field."
+        )
+    B.flags.writeable = False
+    return B
+
+
 class Ion:
     r"""A rare-earth ion in its crystal field and a magnetic field (ADR-0010).
 
@@ -113,21 +135,9 @@ class Ion:
             raise TypeError(
                 f"parameters must be a CrystalFieldParameters, got {type(parameters).__name__}."
             )
-        B = np.array(Bxyz, dtype=float)
-        if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
-            raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
-        if B.shape[0] == 0:
-            raise ValueError("Bxyz has no rows, shape (0, 3): give (3,) or (N, 3), N >= 1.")
-        if not np.all(np.isfinite(B)):
-            raise ValueError("Bxyz must be finite.")
+        B = _checked_field(Bxyz, parameters.values)
         value_rows, field_rows = parameters.values.ndim == 2, B.ndim == 2
-        if value_rows and field_rows:
-            raise ValueError(
-                "At most one of the parameter values and the field may have rows: "
-                f"values {parameters.values.shape}, Bxyz {B.shape}. Build one Ion per field."
-            )
         axis = parameters.values.shape[:1] if value_rows else B.shape[:1] if field_rows else ()
-        B.flags.writeable = False
         values = parameters.values
         rows = "parameter sets" if value_rows else "fields" if field_rows else None
         # The input given once repeated along N, as a read-only view (no copy).
