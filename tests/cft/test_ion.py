@@ -131,7 +131,9 @@ def test_wrong_input_types_raise(wrong):
         cft.Ion(**args)
 
 
-@pytest.mark.parametrize("attribute", ["ion_data", "parameters", "hamiltonian", "energies", "new"])
+@pytest.mark.parametrize(
+    "attribute", ["ion_data", "parameters", "values", "Bxyz", "hamiltonian", "energies", "new"]
+)
 def test_ion_is_immutable(attribute):
     ion = _ion(*CASES[0])
     with pytest.raises(AttributeError):
@@ -196,6 +198,74 @@ def test_index_required_for_an_axis_of_one(values, Bxyz):
         ion.get_degeneracies(index=0)
         == _ion("Ce", {(2, 0): 1.0}, (0.0, 0.0, 1.0)).get_degeneracies()
     )
+
+
+# --- rows describe themselves (C1, draft ADR-0010) ------------------------------------
+
+
+def _set_rows_and_field_rows(n=4):
+    """Two kinds of Ce3+ Ion whose rows coincide: n parameter sets in one field, one set in n fields.
+
+    Row k: the parameters of CASES[1] scaled by 0.5 ... 1.5, in the field FIELDS[2]. Returns
+    the rows (n, K) in meV, the field, the Ion of n sets and the n Ions of n fields (one per set).
+    """
+    _, singles = _sets(*CASES[1], n=n)
+    indices = list(CASES[1][1])
+    rows = np.array([[single[lm] for lm in indices] for single in singles])
+    field = FIELDS[2]
+    by_sets = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows), field)
+    by_fields = [
+        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows[k]), [field] * n)
+        for k in range(n)
+    ]
+    return rows, field, by_sets, by_fields
+
+
+def test_values_and_field_of_every_row():
+    """values[k] and Bxyz[k] are the inputs of row k; the one given once a read-only view."""
+    rows, field, by_sets, by_fields = _set_rows_and_field_rows()
+    assert by_sets.values.shape == (4, 7) and by_sets.Bxyz.shape == (4, 3)
+    for k in range(4):
+        assert by_sets.values[k].tolist() == rows[k].tolist()
+        assert by_sets.Bxyz[k].tolist() == list(field)
+        ion = by_fields[k]
+        assert ion.values.shape == (4, 7) and ion.Bxyz.shape == (4, 3)
+        assert all(ion.values[j].tolist() == rows[k].tolist() for j in range(4))
+        assert all(ion.Bxyz[j].tolist() == list(field) for j in range(4))
+        assert np.shares_memory(ion.values, ion.parameters.values)  # repeated, not copied
+        assert ion.parameters.values.shape == (7,)  # parameters stay as given
+    assert by_sets.Bxyz.strides[0] == 0  # the field repeated as a view, no copy
+    assert by_sets.values is by_sets.parameters.values
+    for array in (by_sets.values, by_sets.Bxyz, by_fields[0].values, by_fields[0].Bxyz):
+        with pytest.raises(ValueError):
+            array[0, 0] = 1.0
+
+
+def test_without_the_axis_the_inputs_as_given():
+    ion = _ion(*CASES[0], (0.0, 0.0, 1.0))
+    assert ion.values is ion.parameters.values and ion.values.shape == (3,)
+    assert ion.Bxyz.shape == (3,) and ion.Bxyz.tolist() == [0.0, 0.0, 1.0]
+
+
+def test_repr_says_which_input_has_the_rows():
+    _, _, by_sets, by_fields = _set_rows_and_field_rows()
+    assert repr(by_sets) == "Ion(IonData('Ce'), 4 parameter sets)"
+    assert repr(by_fields[0]) == "Ion(IonData('Ce'), 4 fields)"
+    one = repr(_ion(*CASES[0], (0.0, 0.0, 1.0)))
+    assert one.startswith("Ion(IonData('Ce'), CrystalFieldParameters(3 indices")
+    assert one.endswith(", Bxyz=(0.0, 0.0, 1.0))") and "np." not in one
+
+
+def test_summary_of_a_row_prints_its_values_and_field():
+    """summary(index=k) starts with row k's values and field; equal for Ions whose rows coincide."""
+    rows, field, by_sets, by_fields = _set_rows_and_field_rows()
+    indices = by_sets.parameters.indices
+    for k in range(4):
+        text = by_sets.summary(index=k)
+        inputs = ", ".join(f"{lm}: {float(v)!r}" for lm, v in zip(indices, rows[k]))
+        head = text.splitlines()[:2]
+        assert head == [f"Parameter values in meV: {inputs}", "Field in T: (0.3, -0.5, 2.0)"]
+        assert text == by_fields[k].summary(index=k)
 
 
 def test_field_is_a_read_only_copy():

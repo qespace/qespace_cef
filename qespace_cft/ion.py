@@ -43,6 +43,11 @@ class Ion:
     per field. The crystal-field part is built once, the Zeeman term added
     for each field.
 
+    With the axis N the ``Ion`` gives the values and the field of every
+    row, the one given once repeated, so a row reads the same whichever
+    input had the rows: ``values[k]`` and ``Bxyz[k]`` are the inputs of
+    row k. ``repr`` says which input had the rows.
+
     An ``Ion`` is immutable (ADR-0010): its inputs are checked when it is
     built; what is derived from them is computed on first access, cached
     and returned read-only.
@@ -61,8 +66,15 @@ class Ion:
     ----------
     ion_data : IonData
     parameters : CrystalFieldParameters
+        As given.
+    values : ndarray of float, shape (K,) or (N, K)
+        The parameter values in meV of each row, read-only; ``(K,)`` without
+        the axis N. If the field has the rows, the one set repeated N times,
+        a view of ``parameters.values`` (no copy).
     Bxyz : ndarray of float, shape (3,) or (N, 3)
-        Read-only copy of the field, in T.
+        The field in T of each row, read-only; ``(3,)`` without the axis N.
+        If the values have the rows, the one field repeated N times, a view
+        (no copy).
     hamiltonian : ndarray of complex, shape [N] + (2J+1, 2J+1)
         The Hamiltonians in meV, in the free-ion basis (CONV-0005).
 
@@ -87,7 +99,7 @@ class Ion:
     (2, 6)
     """
 
-    __slots__ = ("ion_data", "parameters", "Bxyz", "_axis", "_cache")
+    __slots__ = ("ion_data", "parameters", "values", "Bxyz", "_field", "_rows", "_axis", "_cache")
 
     def __init__(
         self,
@@ -116,17 +128,21 @@ class Ion:
             )
         axis = parameters.values.shape[:1] if value_rows else B.shape[:1] if field_rows else ()
         B.flags.writeable = False
+        values = parameters.values
+        rows = "parameter sets" if value_rows else "fields" if field_rows else None
+        # The input given once repeated along N, as a read-only view (no copy).
+        Bxyz_rows = np.broadcast_to(B, axis + (3,)) if value_rows else B
+        if field_rows:
+            values = np.broadcast_to(values, axis + values.shape[-1:])
         object.__setattr__(self, "ion_data", ion_data)
         object.__setattr__(self, "parameters", parameters)
-        object.__setattr__(self, "Bxyz", B)
+        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "Bxyz", Bxyz_rows)
+        object.__setattr__(self, "_field", B)  # as given, for the Hamiltonian
+        object.__setattr__(self, "_rows", rows)
         object.__setattr__(self, "_axis", axis)
         object.__setattr__(self, "_cache", {})
-        _log.debug(
-            "built Ion of %s: J = %s, %s",
-            ion_data.name,
-            ion_data.J,
-            _axis_text(axis, "parameter sets" if value_rows else "fields"),
-        )
+        _log.debug("built Ion of %s: J = %s, %s", ion_data.name, ion_data.J, _axis_text(axis, rows))
 
     def __setattr__(self, attribute, value):
         raise AttributeError(f"Ion is immutable; cannot set {attribute!r}.")
@@ -135,7 +151,9 @@ class Ion:
         raise AttributeError(f"Ion is immutable; cannot delete {attribute!r}.")
 
     def __repr__(self) -> str:
-        return f"Ion({self.ion_data!r}, {self.parameters!r})"
+        if self._axis:
+            return f"Ion({self.ion_data!r}, {self._axis[0]} {self._rows})"
+        return f"Ion({self.ion_data!r}, {self.parameters!r}, Bxyz={_floats(self.Bxyz)})"
 
     def _cached(self, name, build):
         if name not in self._cache:
@@ -162,7 +180,9 @@ class Ion:
         H_cef = values @ stack.real + 1j * (values @ stack.imag)
         H_cef = H_cef.reshape(values.shape[:-1] + (n, n))
         # The Zeeman term +gJ muB J.B (CONV-0006), for each field; one of the two has rows.
-        zeeman = self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self.Bxyz, self._J_free())
+        zeeman = (
+            self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self._field, self._J_free())
+        )
         return _read_only(H_cef + zeeman)
 
     # --- the eigensystem, computed on first access -----------------------------
@@ -318,9 +338,11 @@ class Ion:
     def summary(
         self, index: int | None = None, show_eigenvectors: bool = True, precision: int = 3
     ) -> str:
-        """The level scheme of one Hamiltonian as text: levels, degeneracies, states.
+        """The level scheme of one Hamiltonian as text: its inputs, levels, degeneracies, states.
 
-        The levels are measured from the ground state, whose energy
+        First the values of the row, with their indices, and its field: the
+        same text whichever input had the rows (``repr`` says which). The
+        levels are measured from the ground state, whose energy
         ``energies[0]`` is in the first line (CONV-0014), and grouped by
         CONV-0015. Under each level its states are printed in the canonical
         basis of CONV-0011, in the free-ion kets, leaving out coefficients
@@ -370,12 +392,7 @@ class Ion:
         """
         point = self._one(index)
         J = self.ion_data.J
-        values = (
-            self.parameters.values[point]
-            if self.parameters.values.ndim == 2
-            else self.parameters.values
-        )
-        field = self.Bxyz[point] if self.Bxyz.ndim == 2 else self.Bxyz
+        values, field = self.values[point], self.Bxyz[point]
         odd_rank = any(
             rank % 2 == 1 and values[k] != 0 for k, (rank, _) in enumerate(self.parameters.indices)
         )
@@ -383,7 +400,12 @@ class Ion:
         cutoff = 10.0**-precision * (1 - config.rtol)
         E = self.energies[point]
         U = self.eigenvectors[point]
+        inputs = ", ".join(
+            f"{index}: {float(v)!r}" for index, v in zip(self.parameters.indices, values)
+        )
         lines = [
+            f"Parameter values in meV: {inputs or 'none'}\n"
+            f"Field in T: {_floats(field)}\n"
             f"Energy levels{' and eigenvectors' if show_eigenvectors else ''}, energies above the "
             f"ground state (E_0 = {E[0]:.{precision}f} meV):"
         ]
@@ -397,7 +419,7 @@ class Ion:
                 rows = U[:, states].T  # the level's kets as rows
                 for ket in _canonical_basis(rows, J, kramers):
                     components = [
-                        f"({c:.{precision}f}){label}"
+                        f"({_rounded(c, precision):.{precision}f}){label}"
                         for c, label in zip(ket, self.basis_labels)
                         if np.abs(c) >= cutoff
                     ]
@@ -451,6 +473,16 @@ def _canonical_basis(states: np.ndarray, J: float, kramers: bool) -> np.ndarray:
         states[i] = _fix_phase(states[i])
         states[d - 1 - i] = _time_reversal(states[i])
     return states
+
+
+def _rounded(c: complex, precision: int) -> complex:
+    """c rounded to its printed decimals, without -0: equal states print the same text."""
+    return complex(round(c.real, precision) + 0.0, round(c.imag, precision) + 0.0)
+
+
+def _floats(array) -> str:
+    """(x, y, z) of plain float reprs, no numpy scalar reprs (CLAUDE.md 5.7.3)."""
+    return "(" + ", ".join(repr(float(x)) for x in array) + ")"
 
 
 def _axis_text(axis: tuple, what: str = "Hamiltonians") -> str:
