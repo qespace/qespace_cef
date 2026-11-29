@@ -266,3 +266,16 @@ def test_boltzmann_population_logs_once_per_call(log_level, caplog, n_sets, temp
     cft.boltzmann_population(ion, temperature)
     assert _messages(caplog, "observables") == [message]
     assert _ion_messages(caplog) == []  # the Ion was solved before: nothing again
+
+
+@pytest.mark.parametrize("observable", ["thermodynamics"])
+def test_thermal_observables_log_once_per_call(log_level, caplog, observable):
+    """One line per call, as boltzmann_population's (ADR-0009); no time."""
+    ion = _ion(12)
+    ion.Jxyz
+    log_level("DEBUG")
+    getattr(cft, observable)(ion, np.ones(30))
+    assert _messages(caplog, "observables") == [
+        f"{observable}: 12 Hamiltonians, 30 rows; temperature 30 rows"
+    ]
+    assert _ion_messages(caplog) == []

@@ -9,6 +9,8 @@ axis M if any condition was given as rows, then the core axes. N and M are
 never paired, so a result holds N x M cores: its memory grows with both.
 """
 
+from typing import NamedTuple
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
@@ -16,7 +18,7 @@ from . import constants as C
 from ._logging import get_logger
 from .ion import Ion
 
-__all__ = ["boltzmann_population"]
+__all__ = ["boltzmann_population", "thermodynamics"]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -110,6 +112,23 @@ def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64
     >>> p.shape, p.sum(axis=-1).round(12).tolist()
     ((2, 6), [1.0, 1.0])
     """
+    thermal = _thermal(ion, temperature, "boltzmann_population")
+    return thermal.p
+
+
+class _Thermal(NamedTuple):
+    """What every thermal observable needs, for one call (private)."""
+
+    E: np.ndarray  # [N] + [1] + (n,), meV, ascending, the Ion's (CONV-0014)
+    dE: np.ndarray  # [N] + [1] + (n,), E - E_0 >= 0, meV
+    kT: np.ndarray  # [M] + (1,), meV, so that it broadcasts against the states
+    z: np.ndarray  # [N] + [M], sum of exp(-dE/kT) >= 1
+    p: np.ndarray  # [N] + [M] + (n,), the populations
+    M: int | None  # the rows of temperature, None for one value
+
+
+def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
+    """Check ion and temperature, compute the populations, log the call once (ADR-0009)."""
     if not isinstance(ion, Ion):
         raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
     arrays, M, read = _read_conditions(temperature=(temperature, ()))
@@ -117,18 +136,113 @@ def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64
     if np.any(T <= 0):
         raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
     E = ion.energies  # [N] + (n,), ascending
-    excitation = E - E[..., :1]  # [N] + (n,)
     if M is not None:
-        excitation = excitation[..., np.newaxis, :]  # [N] + (1, n)
-        T = T[:, np.newaxis]  # (M, 1)
-    weights = np.exp(-excitation / (C.k_B * T))  # [N] + [M] + (n,)
+        E = E[..., np.newaxis, :]  # [N] + (1, n)
+    kT = C.k_B * T[..., np.newaxis]  # [M] + (1,), meV
+    dE = E - E[..., :1]  # >= 0: no exponential overflows, the ground state gives 1
+    weights = np.exp(-dE / kT)  # [N] + [M] + (n,)
+    z = weights.sum(axis=-1)
     _log.debug(
-        "boltzmann_population: %s, %s; temperature %s",
+        "%s: %s, %s; temperature %s",
+        name,
         _axis_text(ion),
         "no rows" if M is None else f"{M} rows",
         read["temperature"],
     )
-    return weights / weights.sum(axis=-1, keepdims=True)
+    return _Thermal(E, dE, kT, z, weights / z[..., np.newaxis], M)
+
+
+class _Thermodynamics(NamedTuple):
+    """The result of ``thermodynamics``: five arrays of shape [N] + [M], per ion."""
+
+    partition_function: np.ndarray
+    internal_energy: np.ndarray
+    free_energy: np.ndarray
+    entropy: np.ndarray
+    heat_capacity: np.ndarray
+
+
+_Thermodynamics.__name__ = _Thermodynamics.__qualname__ = "Thermodynamics"
+
+
+def thermodynamics(ion: Ion, temperature: ArrayLike) -> _Thermodynamics:
+    r"""The thermodynamics of one ion at the Ion's field, as a named tuple (ADR-0012).
+
+    With the energies :math:`E_n` of the Ion (CONV-0014), :math:`E_0` the
+    lowest, and :math:`k_B T` in meV:
+
+    .. math::
+
+        Z = \sum_n e^{-E_n/k_B T}, \quad
+        U = \sum_n p_n E_n, \quad
+        F = -k_B T \ln Z, \quad
+        S = \frac{U - F}{k_B T}, \quad
+        C = \frac{\sum_n p_n (E_n - U)^2}{(k_B T)^2},
+
+    :math:`p_n` the populations of :func:`boltzmann_population`. They are
+    computed from the energies above the ground state,
+    :math:`z = \sum_n e^{-(E_n - E_0)/k_B T} \ge 1`, as
+    :math:`\ln Z = -E_0/k_B T + \ln z`, so U, F, S and C stay finite at
+    any temperature. U and F are measured from the zero of CONV-0014 and
+    move with ``B00``; S and C do not depend on it. C is the magnetic heat
+    capacity at constant field.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    Thermodynamics
+        A named tuple of five arrays of shape [N] + [M] (core ``()``), per
+        ion, in the units of CONV-0003:
+
+        - ``partition_function``: Z, dimensionless. ``exp(-E_0/k_B T) z``
+          leaves the float range for a large spread at low T, ``inf`` (or 0,
+          for ``E_0 > 0``); the other four never do.
+        - ``internal_energy``: U in meV.
+        - ``free_energy``: F in meV.
+        - ``entropy``: S in k_B.
+        - ``heat_capacity``: C in k_B.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion, six states at zero field: S = ln 6.
+
+    >>> import numpy as np
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> t = cft.thermodynamics(ion, [2.0, 300.0])
+    >>> t.entropy.shape, bool(np.allclose(t.entropy, np.log(6)))
+    ((2,), True)
+    """
+    thermal = _thermal(ion, temperature, "thermodynamics")
+    E0, dE, kT, z, p = thermal.E[..., 0], thermal.dE, thermal.kT, thermal.z, thermal.p
+    kT = kT[..., 0]  # [M]
+    mean = np.sum(p * dE, axis=-1)  # U - E_0, [N] + [M]
+    variance = np.sum(p * (dE - mean[..., np.newaxis]) ** 2, axis=-1)  # about the mean
+    ln_z = np.log(z)
+    with np.errstate(over="ignore", under="ignore"):
+        Z = z * np.exp(-E0 / kT)  # may leave the float range; U, F, S and C don't use it
+    return _Thermodynamics(
+        partition_function=Z,
+        internal_energy=E0 + mean,
+        free_energy=E0 - kT * ln_z,
+        entropy=mean / kT + ln_z,
+        heat_capacity=variance / kT**2,
+    )
 
 
 def _axis_text(ion: Ion) -> str:

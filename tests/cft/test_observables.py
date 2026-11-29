@@ -1,4 +1,4 @@
-"""Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): ``boltzmann_population``.
+"""Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): the thermal observables.
 
 v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
@@ -152,3 +152,148 @@ def test_conditions_of_different_row_lengths_raise():
     assert M == 200 and read == {"temperature": "200 rows", "Q": "200 rows"}
     _, M, read = _read_conditions(temperature=(10.0, ()), Q=((0.0, 0.0, 1.0), (3,)))
     assert M is None and read == {"temperature": "one value", "Q": "one value"}
+
+
+# --- thermodynamics (ADR-0012, CONV-0003, CONV-0014) ---------------------------------------
+
+# CODATA 2022 (NIST): k_B = 1.380649e-23 J/K exact, e = 1.602176634e-19 C exact,
+# mu_B = 9.2740100657(29)e-24 J/T.
+K_B = 1e3 * 1.380649e-23 / 1.602176634e-19  # meV/K
+MU_B = 1e3 * 9.2740100657e-24 / 1.602176634e-19  # meV/T
+NAMES = ["partition_function", "internal_energy", "free_energy", "entropy", "heat_capacity"]
+
+
+def _thermo_close(a, b, scale):
+    """Equal to 1e-12 of the scale (CLAUDE.md 5.6)."""
+    return np.abs(np.asarray(a) - np.asarray(b)).max() <= 1e-12 * scale
+
+
+def test_thermodynamics_is_a_named_tuple():
+    t = cft.thermodynamics(_ion(*CASES[0]), 10.0)
+    assert list(t._fields) == NAMES and type(t).__name__ == "Thermodynamics"
+    assert t.entropy is t[3] and all(np.shape(x) == () for x in t)
+
+
+@pytest.mark.parametrize("T", [0.5, 2.0, 10.0, 20.0])  # K
+def test_two_level_limit(T):
+    """Ce3+, B20 = 10 meV and 0.5 T: up to 20 K the ground doublet, split by the field,
+    is a two-level system; the next doublet is 60 meV up, its weight checked below and
+    allowed for in the tolerance. Schottky: S = ln(1 + e^-x) + x / (1 + e^x),
+    C = x^2 e^x / (1 + e^x)^2, U = E_0 + Delta / (1 + e^x), x = Delta / k_B T."""
+    ion = _ion("Ce", {(2, 0): 10.0}, (0.0, 0.0, 0.5))
+    E = ion.energies
+    delta, kT = E[1] - E[0], K_B * T
+    assert np.exp(-(E[2] - E[0]) / kT) < 1e-5  # the third state is out of the game
+    t = cft.thermodynamics(ion, T)
+    x = delta / kT
+    tolerance = 1e-12 + 10 * np.exp(-(E[2] - E[0]) / kT)  # the left-out states
+    assert abs(t.entropy - (np.log1p(np.exp(-x)) + x / (1 + np.exp(x)))) <= tolerance
+    assert abs(t.heat_capacity - x**2 * np.exp(x) / (1 + np.exp(x)) ** 2) <= tolerance
+    U = E[0] + delta / (1 + np.exp(x))
+    assert abs(t.internal_energy - U) <= tolerance * np.ptp(E)
+
+
+@pytest.mark.parametrize("B", [0.0, 0.5, 5.0])  # T
+@pytest.mark.parametrize("name", ["Ce", "Ho"])
+def test_free_ion_limit(name, B):
+    """The free ion in B along z: energies gJ muB B m, m = -J ... J (CONV-0006); Z, U, F,
+    S and C from those energies written out here, to 1e-12."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    E = gJ * MU_B * B * np.arange(-J, J + 1)  # meV
+    T = np.array([0.5, 5.0, 50.0, 500.0])
+    kT = K_B * T[:, None]
+    w = np.exp(-E / kT)
+    Z = w.sum(-1)
+    p = w / Z[:, None]
+    U = (p * E).sum(-1)
+    C = (p * (E - U[:, None]) ** 2).sum(-1) / (K_B * T) ** 2
+    t = cft.thermodynamics(ion, T)
+    assert np.allclose(t.partition_function, Z, rtol=1e-12, atol=0)
+    assert _thermo_close(t.internal_energy, U, max(np.ptp(E), 1.0))
+    assert _thermo_close(t.free_energy, -K_B * T * np.log(Z), max(np.ptp(E), 1.0) + K_B * T.max())
+    assert _thermo_close(t.entropy, (U + K_B * T * np.log(Z)) / (K_B * T), np.log(2 * J + 1))
+    assert _thermo_close(t.heat_capacity, C, 1.0)
+    if B == 0.0:
+        assert np.allclose(t.entropy, np.log(2 * J + 1), rtol=1e-12) and np.all(
+            t.heat_capacity == 0
+        )
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_entropy_from_the_ground_level_to_all_states(name, pars):
+    """S -> ln g of the ground level (CONV-0015) as T -> 0, -> ln(2J+1) as T -> inf, in k_B."""
+    ion = _ion(name, pars)
+    g = ion.get_degeneracies()[0][1]
+    S_cold, S_hot = cft.thermodynamics(ion, [1e-2, 1e9]).entropy
+    assert S_cold == pytest.approx(np.log(g), abs=1e-9)
+    assert S_hot == pytest.approx(np.log(2 * ion.ion_data.J + 1), abs=1e-9)
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_free_energy_is_U_minus_TS(name, pars, Bxyz):
+    t = cft.thermodynamics(_ion(name, pars, Bxyz), TEMPERATURES)
+    kT = K_B * np.asarray(TEMPERATURES)
+    assert _thermo_close(
+        t.free_energy, t.internal_energy - kT * t.entropy, np.abs(t.free_energy).max()
+    )
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_b00_moves_U_and_F_not_S_and_C(name, pars):
+    """CONV-0014: B00 shifts U and F by B00; S, C and the populations do not change."""
+    B00 = 2.5  # meV
+    t0 = cft.thermodynamics(_ion(name, pars), TEMPERATURES)
+    t1 = cft.thermodynamics(_ion(name, {**pars, (0, 0): B00}), TEMPERATURES)
+    assert np.allclose(t1.internal_energy - t0.internal_energy, B00, rtol=0, atol=1e-12)
+    assert np.allclose(t1.free_energy - t0.free_energy, B00, rtol=0, atol=1e-12)
+    assert np.allclose(t1.entropy, t0.entropy, rtol=0, atol=1e-12)
+    assert np.allclose(t1.heat_capacity, t0.heat_capacity, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_thermodynamics_equal_v1_at_minus_B(name, pars):
+    """3 fields as rows, 4 temperatures as rows: each of the five equals v1's at -B, to
+    config.rtol of its scale (v1 has its own k_B; P21 for the field)."""
+    t = cft.thermodynamics(_ion(name, pars, FIELDS), TEMPERATURES)
+    for k, B in enumerate(FIELDS):
+        old = v1.thermodynamics(_v1(name, pars, -np.asarray(B)), np.asarray(TEMPERATURES))
+        for name_, a, b in zip(NAMES, [x[k] for x in t], old):
+            scale = np.abs(b).max() if name_ != "partition_function" else 1.0
+            assert np.all(np.abs(a - b) <= cft.config.rtol * np.maximum(np.abs(b), scale)), name_
+
+
+def test_thermodynamics_finite_for_a_large_spread_at_low_temperature():
+    """Ho3+ with B20 = 10 meV, spread ~ 2 eV, at 0.1 K: U, F, S and C finite; Z leaves the
+    float range (it is exp(+10^5)), as the docstring says."""
+    ion = _ion("Ho", {(2, 0): 10.0})
+    t = cft.thermodynamics(ion, [0.1, 1.0, 300.0])
+    for x in t[1:]:
+        assert np.all(np.isfinite(x))
+    g = ion.get_degeneracies()[0][1]  # the singlet |0> for B20 > 0
+    assert t.entropy[0] == pytest.approx(np.log(g), abs=1e-12)
+    assert np.isinf(t.partition_function[0]) and np.isfinite(t.partition_function[2])
+
+
+def test_thermodynamics_shapes():
+    """[N] + [M] + (): ADR-0011, rule 4, for each of the five."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 10.0, ()),
+        (_ion(name, pars), [10.0], (1,)),
+        (_ion(name, pars), np.linspace(1, 300, 20), (20,)),
+        (_ion(name, pars, n_sets=50), 10.0, (50,)),
+        (_ion(name, pars, n_sets=50), np.linspace(1, 300, 20), (50, 20)),
+        (_ion(name, pars, np.zeros((30, 3))), np.linspace(1, 300, 20), (30, 20)),
+    ]
+    for ion, T, shape in cases:
+        assert all(np.shape(x) == shape for x in cft.thermodynamics(ion, T))
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0, np.nan, [[1.0]], []])
+def test_thermodynamics_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.thermodynamics(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.thermodynamics("Ce", 10.0)
