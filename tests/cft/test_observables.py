@@ -593,3 +593,17 @@ def test_conv_0016_no_cancellation_deep_in_the_ground_state(name):
     assert variance[0] < 1e-40 * J**2
     assert np.all(chi_zz > 0)
     assert np.allclose(chi_zz, gJ**2 * MU_B * variance / (K_B * T), rtol=1e-9, atol=0)
+
+
+def test_thermal_rows_adds_the_axis_m_before_the_core():
+    """_Thermal.rows: [N] + core -> [N] + [1] + core with rows of temperature, else unchanged."""
+    from qespace_cft.observables import _thermal
+
+    ion = _ion(*CASES[0], n_sets=4)
+    x = np.zeros((4, 6, 6, 3, 3))  # [N] + a core of 4 axes
+    one = _thermal(ion, 10.0, "test")
+    rows = _thermal(ion, [1.0, 2.0], "test")
+    assert one.rows(x, core=4) is x
+    assert rows.rows(x, core=4).shape == (4, 1, 6, 6, 3, 3)
+    assert rows.rows(np.zeros(4), core=0).shape == (4, 1)
+    assert rows.rows(np.zeros((6, 3)), core=2).shape == (1, 6, 3)  # no axis N

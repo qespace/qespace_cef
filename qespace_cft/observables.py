@@ -126,6 +126,19 @@ class _Thermal(NamedTuple):
     p: np.ndarray  # [N] + [M] + (2J+1,), the populations
     M: int | None  # the rows of temperature, None for one value
 
+    def rows(self, x: np.ndarray, core: int) -> np.ndarray:
+        """An Ion array ``[N] + core`` as ``[N] + [1] + core`` if the call has rows M.
+
+        ``core`` is the number of core axes; the new axis of length 1 goes before
+        them, so the array broadcasts against ``[N] + [M] + ...`` (ADR-0011, rule 4).
+        """
+        return _with_rows(x, self.M, core)
+
+
+def _with_rows(x: np.ndarray, M: int | None, core: int) -> np.ndarray:
+    """x ``[N] + core`` (``core`` axes) as ``[N] + [1] + core`` if M is not None, else x."""
+    return x if M is None else np.expand_dims(x, axis=-core - 1)
+
 
 def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
     """Check ion and temperature, compute the populations, log the call once (ADR-0009)."""
@@ -135,9 +148,7 @@ def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
     T = arrays["temperature"]
     if np.any(T <= 0):
         raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
-    E = ion.energies  # [N] + (2J+1,), ascending
-    if M is not None:
-        E = E[..., np.newaxis, :]  # [N] + (1, 2J+1)
+    E = _with_rows(ion.energies, M, core=1)  # [N] + [1] + (2J+1,), ascending
     kT = C.k_B * T[..., np.newaxis]  # [M] + (1,), meV
     dE = E - E[..., :1]  # >= 0: no exponential overflows, the ground state gives 1
     weights = np.exp(-dE / kT)  # [N] + [M] + (2J+1,)
@@ -289,9 +300,7 @@ def magnetization(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     [0.0, 0.0, 2.142857]
     """
     thermal = _thermal(ion, temperature, "magnetization")
-    moment = ion.magnetic_moment  # [N] + (2J+1, 3)
-    if thermal.M is not None:
-        moment = moment[..., np.newaxis, :, :]  # [N] + (1, 2J+1, 3)
+    moment = thermal.rows(ion.magnetic_moment, core=2)  # [N] + [1] + (2J+1, 3)
     return np.einsum("...n,...na->...a", thermal.p, moment)
 
 
@@ -374,8 +383,7 @@ def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     jumps = ion.excitation_energies  # [N] + (2J+1, 2J+1), [n, m] = E_m - E_n
     up = (jumps > 0) & ~degenerate  # the van Vleck pairs E_m > E_n; their mirrors E_m < E_n
     curie = degenerate & ~np.eye(dim, dtype=bool)  # n = m apart: summed with the term in <J>
-    if thermal.M is not None:
-        curie, jumps, up = (a[..., np.newaxis, :, :] for a in (curie, jumps, up))
+    curie, jumps, up = (thermal.rows(a, core=2) for a in (curie, jumps, up))
     p_n = p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
     jumps_up = np.where(up, jumps, 1.0)  # > 0 where used: expm1 of a negative number
     w_up = np.where(up, p_n * -np.expm1(-jumps_up / kT) / jumps_up, 0.0)
@@ -392,9 +400,7 @@ def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     chi = chi.reshape(chi.shape[:-1] + (3, 3))
     # The Curie terms n = m minus the term in <J> (CONV-0016), as one sum:
     # sum_n p_n J_a,nn J_b,nn - <J_a><J_b> = sum_n p_n (J_a,nn - <J_a>)(J_b,nn - <J_b>).
-    diagonal = np.diagonal(Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, 2J+1)
-    if thermal.M is not None:
-        diagonal = diagonal[..., np.newaxis, :, :]  # [N] + (1, 3, 2J+1)
+    diagonal = thermal.rows(np.diagonal(Jxyz, axis1=-2, axis2=-1).real, core=2)  # (3, 2J+1)
     mean_J = np.einsum("...n,...an->...a", p, diagonal)  # [N] + [M] + (3,); 0 at B = 0
     deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, 2J+1)
     chi = chi + np.einsum("...n,...an,...bn->...ab", p, deviation, deviation) / kT
