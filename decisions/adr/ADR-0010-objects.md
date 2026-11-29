@@ -46,7 +46,9 @@ cft`, built next to the unchanged `qespace_cef` until 2.0, when
   holds the Hamiltonians, the eigensystems and J in the eigenbases. With
   the axis N it gives the values and the field of every row, the one given
   once repeated, so a row reads the same whichever input had the rows;
-  its text forms say which one did.
+  its text forms say which one did. `with_field(Bxyz)` gives a new `Ion`
+  of the same ion and parameters in the field `Bxyz`, checked by the same
+  rules as the constructor's field.
 - `cft.StevensOperators(J)`: the Stevens operators of CONV-0001 for one J,
   each built once and returned read-only, and stacks of them for a list of
   indices, built once per list. One instance per J serves every `Ion`.

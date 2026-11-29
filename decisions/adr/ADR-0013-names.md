@@ -45,7 +45,7 @@ Option 2. The rules, as ADR-0006:
     imports them explicitly; nothing uses `import *`. Private names start
     with `_`.
 11. An observable takes the ion first, as `ion`, then `temperature` and the
-    other inputs; the field is the ion's.
+    other inputs.
 
 The register of names:
 
@@ -53,7 +53,7 @@ The register of names:
 |---|---|
 | `ion_data` | `IonData`: `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor`, `form_factor_coefficients` |
 | `parameters` | `CrystalFieldParameters`: `indices`, `values`, `notation`, `point_group`, `with_values`; `allowed` |
-| `ion` | `Ion`: `ion_data`, `parameters`, `values`, `Bxyz`, `hamiltonian`, `energies`, `excitation_energies`, `eigenvectors`, `Jxyz`, `magnetic_moment`, `basis_labels`, `get_degeneracies`, `summary` |
+| `ion` | `Ion`: `ion_data`, `parameters`, `values`, `Bxyz`, `with_field`, `hamiltonian`, `energies`, `excitation_energies`, `eigenvectors`, `Jxyz`, `magnetic_moment`, `basis_labels`, `get_degeneracies`, `summary` |
 | `operators` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m`, `StevensOperators`: `J`, `stack` |
 | `observables` | `boltzmann_population`, `thermodynamics`, `magnetization`, `magnetization_exchange`, `susceptibility`, `scattering_weights`, `cross_section_crystal`, `cross_section_powder`; later `g_tensor` |
 | `constants` | `mu_B`, `k_B`, `invcm2meV`, `gamma_n`, `r0`, `gamma_r0_sq` |
