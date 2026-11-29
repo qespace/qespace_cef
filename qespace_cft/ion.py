@@ -180,7 +180,7 @@ class Ion:
         mean = np.trace(H, axis1=-2, axis2=-1).real / n
         values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
         _log.debug(
-            "solved the Hamiltonians of %s, size %d, in %.3g s",
+            "solved %s, size %d, in %.3g s",
             _axis_text(self._axis, "Hamiltonians"),
             n,
             time.perf_counter() - start,

@@ -137,11 +137,34 @@ def test_ion_messages_once_each(log_level, caplog):
     messages = _ion_messages(caplog)
     assert len(messages) == 3
     assert messages[0] == "built Ion of Ce: J = 2.5, 12 parameter sets"
-    assert messages[1].startswith("solved the Hamiltonians of 12 Hamiltonians, size 6, in ")
+    assert messages[1].startswith("solved 12 Hamiltonians, size 6, in ")
     assert messages[2].startswith("built Jxyz of shape (12, 3, 6, 6): ") and messages[2].endswith(
         " MB"
     )
     assert {r.levelname for r in caplog.records if r.name == "qespace_cft.ion"} == {"DEBUG"}
+
+
+@pytest.mark.parametrize(
+    ("values", "Bxyz", "built", "solved"),
+    [
+        ([1.0], (0.0, 0.0, 1.0), "one Hamiltonian", "solved one Hamiltonian, size 6, in "),
+        ([1.0], np.zeros((7, 3)), "7 fields", "solved 7 Hamiltonians, size 6, in "),
+        (
+            np.ones((5, 1)),
+            (0.0, 0.0, 1.0),
+            "5 parameter sets",
+            "solved 5 Hamiltonians, size 6, in ",
+        ),
+    ],
+)
+def test_solve_message_counts_the_hamiltonians(log_level, caplog, values, Bxyz, built, solved):
+    """C3: 'solved N Hamiltonians, size n, in t s', whichever input has the rows."""
+    log_level("DEBUG")
+    p = cft.CrystalFieldParameters([(2, 0)], values)
+    cft.Ion(cft.IonData("Ce"), p, Bxyz).energies
+    messages = _ion_messages(caplog)
+    assert messages[0] == f"built Ion of Ce: J = 2.5, {built}"
+    assert messages[1].startswith(solved) and messages[1].endswith(" s")
 
 
 def test_second_access_logs_nothing(log_level, caplog):
