@@ -27,11 +27,11 @@ B20, B22, B40, B42, B44, B60, B62, B64, B66 = sympy.symbols('B20, B22, B40, B42,
 # Main variables
 diagonalize_hamiltonian = False
 find_eigenvalues = True
-Jval = sympy.Rational(5,2)  # This can be any positive integer or half integer, like 1/2, 1, 3/2, 2 ...
+Jval = sympy.Rational(3,2)  # This can be any positive integer or half integer, like 1/2, 1, 3/2, 2 ...
 
 ### DEFINE THE HAMILTONIAN
-#H = sympy.Matrix(   B20 * O_20(Jval) + B22 * O_22(Jval) + B40 * O_40(Jval) + B42 * O_42(Jval) + B44 * O_44(Jval) + B60 * O_60(Jval))
-H = sympy.Matrix(   B20 * O_20(Jval) + B22 * O_22(Jval) + B40 * O_40(Jval))
+H = sympy.Matrix(   B20 * O_20(Jval) + B22 * O_22(Jval) + B40 * O_40(Jval) + B42 * O_42(Jval) + B44 * O_44(Jval) + B60 * O_60(Jval))
+# H = sympy.Matrix(   B20 * O_20(Jval) + B22 * O_22(Jval) + B40 * O_40(Jval))
 
 print('Initial Hamiltonian')
 pretty_print(H)
@@ -49,6 +49,6 @@ if find_eigenvalues:
         print(f'Multiplicity {multiplicity}')
         print(f'eigenvalue   {eigenvalue}')
 
-    eig1, eig2, eig3 = eigenvalues.keys()
+    eig = eigenvalues.keys()
 
-    pretty_print(sympy.simplify((eig2-eig3)))
+    pretty_print(sympy.simplify((eig[-1]-eig[0])))

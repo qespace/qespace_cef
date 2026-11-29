@@ -12,20 +12,20 @@ B20, B22, B40, B42, B44, B60, B62, B64, B66 = sympy.symbols('B20, B22, B40, B42,
 # Symbolic analysis of the crystal field effects in CeAuAl3
 
 # Dont forget to edit these fields
-Jval = sympy.Rational(5,2)
+Jval = sympy.Rational(3,2)
 Jvalstr = f'{Jval:.1f}'.replace('.','p')
 filenameprefix = f'Symbolic-output/J_{Jvalstr}_B20_B22_B40_B42_B44'
 
-print(J_plus(Jval))
-print(J_minus(Jval))
+# print(J_plus(Jval))
+# print(J_minus(Jval))
 
 H = sympy.Matrix(   B20 * O_20(Jval) + B22 * O_22(Jval) + B40 * O_40(Jval) + B42 * O_42(Jval) + B44 * O_44(Jval))
 print(H)
 
 diagonalize = True
-exportLatex = True
-exportSympy = True
-exportMD = True
+exportLatex = False
+exportSympy = False
+exportMD = False
 
 # Run calcualtions
 
@@ -48,6 +48,8 @@ else:
     eigenvalues = '?'
     eigenvectors = '?'
 
+print(D)
+print(P)
 
     
 end_time = timer()
