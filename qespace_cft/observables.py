@@ -18,7 +18,7 @@ from . import constants as C
 from ._logging import get_logger
 from .ion import Ion
 
-__all__ = ["boltzmann_population", "thermodynamics"]
+__all__ = ["boltzmann_population", "thermodynamics", "magnetization"]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -243,6 +243,56 @@ def thermodynamics(ion: Ion, temperature: ArrayLike) -> _Thermodynamics:
         entropy=mean / kT + ln_z,
         heat_capacity=variance / kT**2,
     )
+
+
+def magnetization(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The thermal moment of one ion at the Ion's field, in μB (CONV-0006).
+
+    .. math:: \vec{M} = \sum_n p_n \vec{\mu}_n = -g_J \sum_n p_n \langle n|\hat{\vec{J}}|n\rangle,
+
+    the moments of ``ion.magnetic_moment`` weighted by the populations of
+    :func:`boltzmann_population`. States of one level have one population,
+    so the sum doesn't depend on the basis inside a level. Along the field
+    for a free ion; xyz in the local frame of the J operators (CONV-0004).
+    The thermodynamic identity :math:`\mu_B \vec{M} = -\partial F/\partial \vec{B}`
+    holds, F of :func:`thermodynamics` in meV.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (3,)
+        :math:`(M_x, M_y, M_z)` in μB per ion.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion in a large field along z, at 1 K: the moment along
+    the field, close to gJ J = 15/7 μB.
+
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []), (0, 0, 50))
+    >>> cft.magnetization(ion, 1.0).round(6).tolist()
+    [0.0, 0.0, 2.142857]
+    """
+    thermal = _thermal(ion, temperature, "magnetization")
+    moment = ion.magnetic_moment  # [N] + (n, 3)
+    if thermal.M is not None:
+        moment = moment[..., np.newaxis, :, :]  # [N] + (1, n, 3)
+    return np.einsum("...n,...na->...a", thermal.p, moment)
 
 
 def _axis_text(ion: Ion) -> str:

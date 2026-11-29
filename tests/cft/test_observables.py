@@ -297,3 +297,107 @@ def test_thermodynamics_bad_temperature_raises(temperature):
         cft.thermodynamics(_ion(*CASES[0]), temperature)
     with pytest.raises(TypeError):
         cft.thermodynamics("Ce", 10.0)
+
+
+# --- magnetization (CONV-0006) ------------------------------------------------------------
+
+
+def _brillouin(J, x):
+    """B_J(x) = (2J+1)/2J coth((2J+1)x/2J) - 1/2J coth(x/2J), written out here."""
+    a, b = (2 * J + 1) / (2 * J), 1 / (2 * J)
+    return a / np.tanh(a * x) - b / np.tanh(b * x)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+@pytest.mark.parametrize("B", [0.1, 1.0, 10.0])  # T
+def test_conv_0006_free_ion_gives_the_brillouin_function(name, B):
+    """Free ion, B along z: M_z = +gJ J B_J(gJ muB J B / k_B T) along B, M_x = M_y = 0.
+
+    To 1e-12 against the sum over m of -gJ m p_m, the states m of energy gJ muB B m; to
+    1e-8 against the closed form of B_J, which loses digits to cancellation at small x."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([0.5, 2.0, 10.0, 100.0])
+    Mxyz = cft.magnetization(ion, T)
+    m = np.arange(-J, J + 1)
+    w = np.exp(-gJ * MU_B * B * m / (K_B * T[:, None]))
+    by_sum = -gJ * (m * w).sum(-1) / w.sum(-1)
+    assert np.allclose(Mxyz[:, 2], by_sum, rtol=1e-12, atol=0)
+    expected = gJ * J * _brillouin(J, gJ * MU_B * J * B / (K_B * T))
+    assert np.allclose(Mxyz[:, 2], expected, rtol=1e-8, atol=0)
+    assert np.all(np.abs(Mxyz[:, :2]) <= 1e-12 * gJ * J)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_conv_0006_magnetization_along_a_large_field(name, pars):
+    """At 1 K, M along B approaches gJ J (muB) as the field grows, and turns towards B."""
+    direction = np.array([0.3, -0.5, 1.0]) / np.linalg.norm([0.3, -0.5, 1.0])
+    fields = np.outer([10.0, 100.0, 1e3, 1e4, 1e5], direction)  # T; cubic Pr needs 1e5 T
+    M = cft.magnetization(_ion(name, pars, fields), 1.0)
+    target = cft.IonData(name).gJ * cft.IonData(name).J
+    along = M @ direction
+    deviation = np.abs(along - target) / target
+    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-4 and along[0] > 0
+    # Near saturation (from 1e3 T on here) the part across B falls as the crystal field
+    # over the Zeeman energy, tenfold per decade of field.
+    across = np.linalg.norm(M - np.outer(along, direction), axis=-1) / target
+    assert np.all(across[3:] < 0.2 * across[2:-1]) and across[-1] < 2e-3
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_magnetization_equals_minus_v1_at_minus_B(name, pars):
+    """3 fields as rows, 4 temperatures as rows: M = -(v1's at -B), to config.rtol of gJ J.
+
+    v1's moment is +gJ <J> and its Zeeman term has the other sign (AUDIT P21)."""
+    fields = [(0.0, 0.0, 0.1), (0.3, -0.5, 2.0), (5.0, 0.0, 0.0)]  # T
+    ion = _ion(name, pars, fields)
+    M = cft.magnetization(ion, TEMPERATURES)
+    scale = ion.ion_data.gJ * ion.ion_data.J
+    for k, B in enumerate(fields):
+        for j, T in enumerate(TEMPERATURES):
+            old = v1.magnetization(_v1(name, pars, (0.0, 0.0, 0.0)), T, -np.asarray(B))
+            assert np.abs(M[k, j] + np.array(old)).max() <= cft.config.rtol * scale
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0), (0.0, 4.0, 0.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_magnetization_is_minus_dF_dB(name, pars, Bxyz):
+    """muB M = -dF/dB by a central difference over 6 fields made with with_field (h = 1e-4 T)."""
+    ion = _ion(name, pars, Bxyz)
+    h = 1e-4  # T
+    steps = np.vstack([np.eye(3) * h, -np.eye(3) * h])
+    T = [2.0, 20.0]  # K
+    F = cft.thermodynamics(ion.with_field(np.asarray(Bxyz) + steps), T).free_energy  # (6, 2)
+    dF_dB = (F[:3] - F[3:]) / (2 * h)  # (3, 2): d/dB_b at each T, meV/T
+    M = cft.magnetization(ion, T)  # (2, 3)
+    scale = ion.ion_data.gJ * ion.ion_data.J
+    assert np.allclose(MU_B * M, -dF_dB.T, rtol=0, atol=1e-6 * MU_B * scale)
+
+
+def test_magnetization_shapes():
+    """[N] + [M] + (3,) (ADR-0011, rules 4 and 6)."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 10.0, (3,)),
+        (_ion(name, pars), [10.0], (1, 3)),
+        (_ion(name, pars, n_sets=50), np.linspace(1, 300, 20), (50, 20, 3)),
+        (_ion(name, pars, np.zeros((30, 3))), 10.0, (30, 3)),
+        (_ion(name, pars, np.zeros((30, 3))), np.linspace(1, 300, 20), (30, 20, 3)),
+    ]
+    for ion, T, shape in cases:
+        assert cft.magnetization(ion, T).shape == shape
+
+
+def test_magnetization_zero_at_zero_field():
+    """Time reversal: no moment at B = 0, for a Kramers and a non-Kramers ion."""
+    for name, pars in CASES:
+        M = cft.magnetization(_ion(name, pars), TEMPERATURES)
+        assert np.abs(M).max() <= 1e-12
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0, np.nan, [[1.0]], []])
+def test_magnetization_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.magnetization(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.magnetization("Ce", 10.0)
