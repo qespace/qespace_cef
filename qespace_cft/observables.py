@@ -374,37 +374,67 @@ def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     ((3, 3), 0.1439, 0.0)
     """
     thermal = _thermal(ion, temperature, "susceptibility")
-    E, p, kT = thermal.E, thermal.p, thermal.kT[..., np.newaxis]  # kT: [M] + (1, 1)
-    dim = E.shape[-1]
-    Jxyz = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
-    # The degenerate pairs: two states of one level of CONV-0015, for each Hamiltonian.
+    W = _pair_weights(ion, thermal)  # [N] + [M] + (2J+1, 2J+1)
+    products = _pair_products(ion)  # [N] + (2J+1, 2J+1, 3, 3)
+    # optimize=True contracts by BLAS: 5x faster than einsum's own loop, 1.5x slower than matmul.
+    chi = np.einsum("...nm,...nmab->...ab", W, thermal.rows(products, core=4), optimize=True)
+    chi += _fluctuation(ion, thermal)  # [N] + [M] + (3, 3)
+    return ion.ion_data.gJ**2 * C.mu_B * chi
+
+
+def _pair_weights(ion: Ion, thermal: _Thermal) -> np.ndarray:
+    r"""The weights :math:`W_{nm}` of CONV-0016, shape [N] + [M] + (2J+1, 2J+1), in 1/meV.
+
+    Curie :math:`p_n / k_B T` for two states n != m of one level (CONV-0015,
+    :func:`~qespace_cft.ion._level_index`); van Vleck
+    :math:`(p_n - p_m) / (E_m - E_n)` for states of different levels, as
+    :math:`p_n (1 - e^{-(E_m - E_n)/k_B T}) / (E_m - E_n)` on the pairs
+    :math:`E_m > E_n` with ``expm1`` and mirrored, so it neither cancels near
+    a degeneracy nor overflows. Zero for n = m: those Curie terms are in
+    :func:`_fluctuation`.
+    """
     level = _level_index(ion.energies)  # [N] + (2J+1,)
-    degenerate = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (2J+1, 2J+1)
+    same = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (2J+1, 2J+1)
     jumps = ion.excitation_energies  # [N] + (2J+1, 2J+1), [n, m] = E_m - E_n
-    up = (jumps > 0) & ~degenerate  # the van Vleck pairs E_m > E_n; their mirrors E_m < E_n
-    curie = degenerate & ~np.eye(dim, dtype=bool)  # n = m apart: summed with the term in <J>
+    up = (jumps > 0) & ~same  # the van Vleck pairs E_m > E_n; their mirrors are E_m < E_n
+    curie = same & ~np.eye(same.shape[-1], dtype=bool)
     curie, jumps, up = (thermal.rows(a, core=2) for a in (curie, jumps, up))
-    p_n = p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
+    kT = thermal.kT[..., np.newaxis]  # [M] + (1, 1), meV
+    p_n = thermal.p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
     jumps_up = np.where(up, jumps, 1.0)  # > 0 where used: expm1 of a negative number
     w_up = np.where(up, p_n * -np.expm1(-jumps_up / kT) / jumps_up, 0.0)
-    W = np.where(curie, p_n / kT, 0.0) + w_up + np.swapaxes(w_up, -1, -2)
-    # Re(<n|J_a|m><m|J_b|n>) = Re(J_a[n, m] conj(J_b[n, m])), Hermitian J_b: [N] + ((2J+1)^2, 9)
-    pairs = np.einsum("...anm,...bnm->...nmab", Jxyz, Jxyz.conj()).real.reshape(
-        Jxyz.shape[:-3] + (dim * dim, 9)
-    )
-    W_flat = W.reshape(W.shape[:-2] + (dim * dim,))
-    if thermal.M is None:
-        chi = (W_flat[..., np.newaxis, :] @ pairs)[..., 0, :]  # [N] + (9,)
-    else:
-        chi = W_flat @ pairs  # [N] + (M, (2J+1)^2) @ [N] + ((2J+1)^2, 9) = [N] + (M, 9)
-    chi = chi.reshape(chi.shape[:-1] + (3, 3))
-    # The Curie terms n = m minus the term in <J> (CONV-0016), as one sum:
-    # sum_n p_n J_a,nn J_b,nn - <J_a><J_b> = sum_n p_n (J_a,nn - <J_a>)(J_b,nn - <J_b>).
-    diagonal = thermal.rows(np.diagonal(Jxyz, axis1=-2, axis2=-1).real, core=2)  # (3, 2J+1)
-    mean_J = np.einsum("...n,...an->...a", p, diagonal)  # [N] + [M] + (3,); 0 at B = 0
+    return np.where(curie, p_n / kT, 0.0) + w_up + np.swapaxes(w_up, -1, -2)
+
+
+def _pair_products(ion: Ion) -> np.ndarray:
+    r""":math:`\mathrm{Re}\,\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle` of CONV-0016.
+
+    Shape [N] + (2J+1, 2J+1, 3, 3), the pair (n, m) first and the 3x3 matrix
+    last (ADR-0011, rule 6), from ``ion.Jxyz``: for Hermitian J_β,
+    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`.
+    """
+    J = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
+    return np.einsum("...anm,...bnm->...nmab", J, J.conj()).real
+
+
+def _fluctuation(ion: Ion, thermal: _Thermal) -> np.ndarray:
+    r"""The Curie terms n = m of CONV-0016 and its term in :math:`\langle J\rangle`, as one sum.
+
+    .. math:: \sum_n p_n (J_{\alpha,nn} - \langle J_\alpha\rangle)
+              (J_{\beta,nn} - \langle J_\beta\rangle) / k_B T
+              = \sum_n p_n J_{\alpha,nn} J_{\beta,nn} / k_B T
+              - \langle J_\alpha\rangle \langle J_\beta\rangle / k_B T,
+
+    equal because the populations sum to 1; summed this way the two terms
+    don't cancel deep in the ground state in a field. Shape [N] + [M] + (3, 3),
+    in 1/meV; :math:`\langle J\rangle = 0` at B = 0.
+    """
+    diagonal = np.diagonal(ion.Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, 2J+1)
+    diagonal = thermal.rows(diagonal, core=2)
+    mean_J = np.einsum("...n,...an->...a", thermal.p, diagonal)  # [N] + [M] + (3,)
     deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, 2J+1)
-    chi = chi + np.einsum("...n,...an,...bn->...ab", p, deviation, deviation) / kT
-    return ion.ion_data.gJ**2 * C.mu_B * chi
+    kT = thermal.kT[..., np.newaxis]  # [M] + (1, 1), meV
+    return np.einsum("...n,...an,...bn->...ab", thermal.p, deviation, deviation) / kT
 
 
 def _axis_text(ion: Ion) -> str:

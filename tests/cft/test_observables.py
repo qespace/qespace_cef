@@ -607,3 +607,62 @@ def test_thermal_rows_adds_the_axis_m_before_the_core():
     assert rows.rows(x, core=4).shape == (4, 1, 6, 6, 3, 3)
     assert rows.rows(np.zeros(4), core=0).shape == (4, 1)
     assert rows.rows(np.zeros((6, 3)), core=2).shape == (1, 6, 3)  # no axis N
+
+
+# --- the weights W_nm of CONV-0016: _pair_weights --------------------------------------------
+
+
+@pytest.mark.parametrize("x", [1e-5, 1e-2, 1.0, 50.0])  # the gap in units of k_B T
+def test_pair_weights_of_a_two_level_system(x):
+    """Ce3+ with B20 = -10 meV: the ground doublet |+-5/2> split by B along z by 5 gJ muB B,
+    the next state > 50 meV up at every field here. At 10 K its two states 0, 1 are a two-level system; their
+    van Vleck weight W_01 = W_10 = (p_0 - p_1) / Delta, written out here as
+    p_0 (1 - e^-x) / Delta, by its series for small x; W_00 = W_11 = 0 (in _fluctuation)."""
+    from qespace_cft.observables import _pair_weights, _thermal
+
+    T = 10.0  # K
+    kT = K_B * T
+    gJ = cft.IonData("Ce").gJ
+    B = x * kT / (5 * gJ * MU_B)  # T
+    ion = _ion("Ce", {(2, 0): -10.0}, (0.0, 0.0, B))
+    E = ion.energies
+    delta = E[1] - E[0]
+    assert delta == pytest.approx(x * kT, rel=1e-6) and E[2] - E[1] > 50.0
+    W = _pair_weights(ion, _thermal(ion, T, "test"))
+    w = np.exp(-(E - E[0]) / kT)
+    p = w / w.sum()
+    if x < 1e-3:
+        expected = p[0] / kT * (1 - x / 2 + x**2 / 6)  # (1 - e^-x) / x to x^3 ~ 1e-15
+    else:
+        expected = (p[0] - p[1]) / delta
+    assert W[0, 1] == pytest.approx(expected, rel=1e-12) and W[1, 0] == W[0, 1]
+    assert W[0, 0] == 0.0 and W[1, 1] == 0.0
+    if x <= 1e-2:  # continuous into the Curie weight as the gap closes
+        assert W[0, 1] == pytest.approx(p[0] / kT, rel=x)
+    if x == 50.0:  # far above k_B T: p_1 ~ e^-50, so W_01 = p_0 / Delta
+        assert W[0, 1] == pytest.approx(p[0] / delta, rel=1e-12)
+
+
+def test_pair_weights_curie_inside_a_level():
+    """Ce3+, B20 = -10 meV, B = 0: three Kramers doublets (CONV-0015). Inside each, W = p_n / k_B T
+    for n != m and 0 for n = m; between them the van Vleck weight; W symmetric."""
+    from qespace_cft.observables import _pair_weights, _thermal
+
+    T = np.array([5.0, 300.0])  # K, as rows
+    ion = _ion("Ce", {(2, 0): -10.0})
+    E = ion.energies
+    W = _pair_weights(ion, _thermal(ion, T, "test"))
+    assert W.shape == (2, 6, 6)
+    for j, kT in enumerate(K_B * T):
+        w = np.exp(-(E - E[0]) / kT)
+        p = w / w.sum()
+        for n in range(6):
+            for m in range(6):
+                if n == m:
+                    expected = 0.0
+                elif n // 2 == m // 2:  # one doublet
+                    expected = p[n] / kT
+                else:
+                    expected = (p[n] - p[m]) / (E[m] - E[n])
+                assert W[j, n, m] == pytest.approx(expected, rel=1e-12, abs=1e-300)
+        assert np.array_equal(W[j], W[j].T)
