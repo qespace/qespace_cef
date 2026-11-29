@@ -417,6 +417,17 @@ _STEVENS = {
 }
 
 
+def _lm_key(index):
+    """index as a key of _STEVENS: a tuple of two ints (no bool), else None (never in _STEVENS)."""
+    if (
+        isinstance(index, tuple)
+        and len(index) == 2
+        and all(isinstance(i, (int, np.integer)) and not isinstance(i, bool) for i in index)
+    ):
+        return (int(index[0]), int(index[1]))
+    return None
+
+
 class StevensOperators:
     r"""The Stevens operators :math:`\hat{O}_l^m` of one J multiplet (CONV-0001, ADR-0010).
 
@@ -486,9 +497,10 @@ class StevensOperators:
         Raises
         ------
         ValueError
-            If (l, m) is not implemented.
+            If the index is not a pair of integers (l, m) that is implemented:
+            ``ops[[2, 0]]``, ``ops[2]``, ``ops["20"]`` and ``ops[7, 0]`` raise.
         """
-        key = tuple(index) if isinstance(index, tuple) else index
+        key = _lm_key(index)
         if key not in _STEVENS:
             raise ValueError(f"No Stevens operator (l, m) = {index!r}: l = 0 ... 6, m = -l ... l.")
         if key not in self._operators:
@@ -514,11 +526,12 @@ class StevensOperators:
         ValueError
             If an (l, m) is not implemented.
         """
-        key = tuple(tuple(index) for index in indices)
+        indices = [tuple(i) if isinstance(i, (list, tuple)) else i for i in indices]
+        key = tuple(_lm_key(index) for index in indices)
         if key not in self._stacks:
             n = int(2 * self.J + 1)
             stack = np.zeros((len(key), n, n), dtype=complex)
-            for k, index in enumerate(key):
+            for k, index in enumerate(indices):
                 stack[k] = self[index]
             stack.flags.writeable = False
             self._stacks[key] = stack

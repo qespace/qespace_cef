@@ -187,6 +187,15 @@ def test_stevens_operators_hermitian(J):
             assert np.allclose(np.imag(op), 0)
 
 
+@pytest.mark.parametrize(
+    "index", [[2, 0], 2, "20", (7, 0), (2,), (2, 0, 0), (2.0, 0), (True, 0), ([2], 0), None]
+)
+def test_stevens_operators_index_not_an_implemented_lm_raises_value_error(index):
+    """Anything but an implemented pair of integers (l, m) raises ValueError, a list included."""
+    with pytest.raises(ValueError):
+        StevensOperators(2.5)[index]
+
+
 @pytest.mark.parametrize(("l", "m"), [(7, 0), (2, 3), (2, -3), (-1, 0), (6, 7)])  # noqa: E741
 def test_stevens_operators_reject_what_they_do_not_implement(l, m):  # noqa: E741
     with pytest.raises(ValueError):
