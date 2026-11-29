@@ -1,0 +1,137 @@
+r"""Observables of qespace_cft: functions of an ``Ion`` and the conditions of a data point.
+
+Every observable takes the ``Ion`` first, then its conditions (temperature,
+Q), then its settings (ADR-0011, ADR-0012); the field is the Ion's
+(ADR-0010). A condition is one value or rows, ``(M,)`` or ``(M, 3)``; all
+rows of one call have the same M, row k of each belonging to data point k.
+The result is ``[N] + [M] + core``: the Ion's axis N if it has one, the row
+axis M if any condition was given as rows, then the core axes. N and M are
+never paired, so a result holds N x M cores: its memory grows with both.
+"""
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from . import constants as C
+from ._logging import get_logger
+from .ion import Ion
+
+__all__ = ["boltzmann_population"]
+
+_log = get_logger(__name__)  # ADR-0009: DEBUG once per call
+
+
+def _read_conditions(**conditions) -> tuple[dict, int | None, dict]:
+    """Read conditions by the rule of ADR-0011.
+
+    Each keyword is ``name=(value, core)``, ``core`` the shape of one value:
+    ``()`` for a number, ``(3,)`` for a vector. A condition is one value (its
+    core shape) or rows (one more axis, first). All rows have the same M.
+
+    Returns
+    -------
+    arrays : dict of str to ndarray of float
+        Each condition as given, one value or rows.
+    M : int or None
+        The number of rows, None if every condition was one value.
+    read : dict of str to str
+        How each condition was read, ``'one value'`` or ``'M rows'``, for the
+        log message (ADR-0009).
+
+    Raises
+    ------
+    ValueError
+        For a condition of more than one row axis, a vector whose last axis
+        isn't 3, no rows (length 0), non-finite values, or rows of different
+        lengths (ADR-0011, rule 5).
+    """
+    arrays, lengths = {}, {}
+    for name, (value, core) in conditions.items():
+        array = np.asarray(value, dtype=float)
+        if array.shape == core:
+            pass
+        elif array.ndim == len(core) + 1 and array.shape[1:] == core:
+            if array.shape[0] == 0:
+                raise ValueError(f"{name} has no rows, shape {array.shape}: give at least one.")
+            lengths[name] = array.shape[0]
+        else:
+            what = "a number" if core == () else f"a vector of {core[-1]} components"
+            raise ValueError(
+                f"{name} must be one value ({what}) or rows of them, shape {core} or (M,) + {core}; "
+                f"got {array.shape}."
+            )
+        if not np.all(np.isfinite(array)):
+            raise ValueError(f"{name} must be finite.")
+        arrays[name] = array
+    if len(set(lengths.values())) > 1:
+        rows = ", ".join(f"{name}: {m}" for name, m in lengths.items())
+        raise ValueError(f"The conditions given as rows must have the same length, got {rows}.")
+    read = {name: f"{lengths[name]} rows" if name in lengths else "one value" for name in arrays}
+    return arrays, next(iter(lengths.values()), None), read
+
+
+def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The thermal population of each eigenstate of the ion.
+
+    .. math:: p_n = \frac{1}{Z} e^{-(E_n - E_0)/k_B T}, \qquad Z = \sum_n e^{-(E_n - E_0)/k_B T},
+
+    the sum over all 2J+1 states, each degenerate state separately; the
+    energies :math:`E_n` are the Ion's (CONV-0014), :math:`E_0` the lowest,
+    which leaves :math:`p_n` unchanged and keeps the exponentials finite.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (2J+1,)
+        The population of each state, in the order of ``ion.energies``;
+        it sums to 1 along the last axis. N x M x (2J+1) floats: 10^4
+        Hamiltonians at 10^3 temperatures of Ho3+ take 1.4 GB.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows
+        (``(0,)``), is not finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
+    >>> p = cft.boltzmann_population(ion, [2.0, 300.0])
+    >>> p.shape, p.sum(axis=-1).round(12).tolist()
+    ((2, 6), [1.0, 1.0])
+    """
+    if not isinstance(ion, Ion):
+        raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
+    arrays, M, read = _read_conditions(temperature=(temperature, ()))
+    T = arrays["temperature"]
+    if np.any(T <= 0):
+        raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
+    E = ion.energies  # [N] + (n,), ascending
+    excitation = E - E[..., :1]  # [N] + (n,)
+    if M is not None:
+        excitation = excitation[..., np.newaxis, :]  # [N] + (1, n)
+        T = T[:, np.newaxis]  # (M, 1)
+    weights = np.exp(-excitation / (C.k_B * T))  # [N] + [M] + (n,)
+    _log.debug(
+        "boltzmann_population: %s, %s; temperature %s",
+        _axis_text(ion),
+        "no rows" if M is None else f"{M} rows",
+        read["temperature"],
+    )
+    return weights / weights.sum(axis=-1, keepdims=True)
+
+
+def _axis_text(ion: Ion) -> str:
+    """For log messages: 'no axis N' or 'N Hamiltonians'."""
+    E = ion.energies
+    return "no axis N" if E.ndim == 1 else f"{E.shape[0]} Hamiltonians"

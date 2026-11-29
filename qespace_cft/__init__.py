@@ -10,6 +10,8 @@ from importlib.metadata import version as _version
 from . import config, constants, operators, parameters
 from .ion import Ion
 from .ion_data import IonData
+from .observables import boltzmann_population
+from .operators import StevensOperators
 from .parameters import CrystalFieldParameters
 
 __all__ = [
@@ -20,6 +22,8 @@ __all__ = [
     "IonData",
     "CrystalFieldParameters",
     "Ion",
+    "StevensOperators",
+    "boltzmann_population",
 ]
 
 # The version is set in pyproject.toml only; the distribution is still qespace_cef.

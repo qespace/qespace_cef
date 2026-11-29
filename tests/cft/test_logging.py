@@ -52,9 +52,10 @@ def _user_logging():
     return _root_handlers([logging.StreamHandler(stream)], logging.INFO), stream
 
 
-def _ion(shape=()):
-    B20 = 0.5 * np.ones(shape)  # meV, test value
-    return cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters({(2, 0): B20, (4, 4): 0.1}))
+def _ion(n_sets=None):
+    """Ce3+ with B20 = 0.5, B44 = 0.1 meV (test values): one set, or n_sets equal sets."""
+    values = [0.5, 0.1] if n_sets is None else np.tile([0.5, 0.1], (n_sets, 1))
+    return cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0), (4, 4)], values))
 
 
 def _ion_messages(caplog):
@@ -130,17 +131,40 @@ def test_user_logging_none_prints_nothing_anywhere(log_level, capsys):
 def test_ion_messages_once_each(log_level, caplog):
     """Building, solving and Jxyz each log one DEBUG line from qespace_cft.ion; nothing per point."""
     log_level("DEBUG")
-    ion = _ion((3, 4))
+    ion = _ion(12)
     ion.energies
     ion.Jxyz
     messages = _ion_messages(caplog)
     assert len(messages) == 3
-    assert messages[0] == "built Ion of Ce: J = 2.5, 12 points of shape (3, 4)"
-    assert messages[1].startswith("solved 12 Hamiltonians of size 6 in ")
-    assert messages[2].startswith("built Jxyz of shape (3, 4, 3, 6, 6): ") and messages[2].endswith(
+    assert messages[0] == "built Ion of Ce: J = 2.5, 12 parameter sets"
+    assert messages[1].startswith("solved 12 Hamiltonians, size 6, in ")
+    assert messages[2].startswith("built Jxyz of shape (12, 3, 6, 6): ") and messages[2].endswith(
         " MB"
     )
     assert {r.levelname for r in caplog.records if r.name == "qespace_cft.ion"} == {"DEBUG"}
+
+
+@pytest.mark.parametrize(
+    ("values", "Bxyz", "built", "solved"),
+    [
+        ([1.0], (0.0, 0.0, 1.0), "one Hamiltonian", "solved one Hamiltonian, size 6, in "),
+        ([1.0], np.zeros((7, 3)), "7 fields", "solved 7 Hamiltonians, size 6, in "),
+        (
+            np.ones((5, 1)),
+            (0.0, 0.0, 1.0),
+            "5 parameter sets",
+            "solved 5 Hamiltonians, size 6, in ",
+        ),
+    ],
+)
+def test_solve_message_counts_the_hamiltonians(log_level, caplog, values, Bxyz, built, solved):
+    """C3: 'solved N Hamiltonians, size n, in t s', whichever input has the rows."""
+    log_level("DEBUG")
+    p = cft.CrystalFieldParameters([(2, 0)], values)
+    cft.Ion(cft.IonData("Ce"), p, Bxyz).energies
+    messages = _ion_messages(caplog)
+    assert messages[0] == f"built Ion of Ce: J = 2.5, {built}"
+    assert messages[1].startswith(solved) and messages[1].endswith(" s")
 
 
 def test_second_access_logs_nothing(log_level, caplog):
@@ -163,7 +187,7 @@ def test_odd_rank_warning_still_shown_with_log_level_none(log_level, capsys):
     """Warnings are not logging: the odd-rank UserWarning shows with log_level None."""
     log_level(None)
     with pytest.warns(UserWarning, match="odd rank"):
-        cft.CrystalFieldParameters({(1, 0): 0.1})
+        cft.CrystalFieldParameters([(1, 0)], [0.1])
     assert capsys.readouterr().err == ""
 
 
@@ -176,8 +200,12 @@ def test_without_logging_configured_our_handler_prints(log_level, capsys):
     with _root_handlers([]):
         _ion().energies
     lines = capsys.readouterr().err.splitlines()
-    assert len(lines) == 2
-    assert lines[0] == "qespace_cft.ion | DEBUG | built Ion of Ce: J = 2.5, 1 points of shape ()"
+    assert len(lines) == 3  # the parameters, the Ion, the solution
+    assert (
+        lines[0]
+        == "qespace_cft.parameters | DEBUG | parameters: 2 indices, one set, point group C1"
+    )
+    assert lines[1] == "qespace_cft.ion | DEBUG | built Ion of Ce: J = 2.5, one Hamiltonian"
 
 
 def test_without_logging_configured_none_prints_nothing(log_level, capsys):
@@ -193,7 +221,7 @@ def test_user_logging_debug_one_line_per_message(log_level, capsys):
     user_logging, stream = _user_logging()
     with user_logging:
         _ion().energies
-    assert len(stream.getvalue().splitlines()) == 2
+    assert len(stream.getvalue().splitlines()) == 3  # the parameters, the Ion, the solution
     assert capsys.readouterr().err == ""
 
 
@@ -204,3 +232,37 @@ def test_under_pytest_our_handler_steps_back(log_level, capsys, caplog):
     _ion().energies
     assert capsys.readouterr().err == ""
     assert len(_ion_messages(caplog)) == 2
+
+
+# --- the messages of the tables (ADR-0009: once per table and per call) -----------------
+
+
+def _messages(caplog, module):
+    return [r.getMessage() for r in caplog.records if r.name == f"qespace_cft.{module}"]
+
+
+def test_parameters_message_once_per_table(log_level, caplog):
+    log_level("DEBUG")
+    p = cft.CrystalFieldParameters([(2, 0), (4, 4)], np.ones((5, 2)), point_group="4mm")
+    p.with_values(np.ones(2))
+    assert _messages(caplog, "parameters") == [
+        "parameters: 2 indices, 5 sets, point group C4v",
+        "parameters: 2 indices, one set, point group C4v",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("n_sets", "temperature", "message"),
+    [
+        (None, 10.0, "boltzmann_population: no axis N, no rows; temperature one value"),
+        (12, np.ones(30), "boltzmann_population: 12 Hamiltonians, 30 rows; temperature 30 rows"),
+    ],
+)
+def test_boltzmann_population_logs_once_per_call(log_level, caplog, n_sets, temperature, message):
+    """One line per call: its axis N, its rows and how each condition was read; no time (F7)."""
+    ion = _ion(n_sets)
+    ion.energies
+    log_level("DEBUG")
+    cft.boltzmann_population(ion, temperature)
+    assert _messages(caplog, "observables") == [message]
+    assert _ion_messages(caplog) == []  # the Ion was solved before: nothing again

@@ -12,7 +12,7 @@ import pytest
 from reference import mcphase
 
 import qespace_cef.cefmatrices as v1
-from qespace_cft.operators import J_m, J_p, J_x, J_y, J_z, stevens_operator
+from qespace_cft.operators import J_m, J_p, J_x, J_y, J_z, StevensOperators
 
 # Total angular momenta J = 1/2 ... 8, covering the rare-earth ions.
 J_VALUES = [float(J) for J in np.arange(1, 17) / 2]
@@ -158,7 +158,7 @@ def test_conv_0001_operators(J):
     the polynomials copied into CONV-0001, for l = 2, 4, 6 and m = -l ... l.
     """
     mismatches = [
-        lm for lm in mcphase.LM if not _close(stevens_operator(J, *lm), mcphase.stevens(J, *lm))
+        lm for lm in mcphase.LM if not _close(StevensOperators(J)[lm], mcphase.stevens(J, *lm))
     ]
     assert mismatches == []
 
@@ -169,7 +169,7 @@ def test_stevens_operators_equal_v1(J):
     ops = v1.StevensBase(J)
     different = []
     for l, m in ALL_LM:  # noqa: E741
-        a, b = stevens_operator(J, l, m), ops[_v1_name(l, m)]
+        a, b = StevensOperators(J)[l, m], ops[_v1_name(l, m)]
         if not (a.dtype == b.dtype and np.array_equal(a, b)):
             different.append((l, m))
     assert different == []
@@ -179,7 +179,7 @@ def test_stevens_operators_equal_v1(J):
 def test_stevens_operators_hermitian(J):
     """Every O_lm is Hermitian, real for m >= 0 and purely imaginary for m < 0."""
     for l, m in ALL_LM:  # noqa: E741
-        op = stevens_operator(J, l, m)
+        op = StevensOperators(J)[l, m]
         assert np.allclose(op, op.conj().T, atol=1e-12 * max(np.abs(op).max(), 1.0))
         if m < 0:
             assert np.allclose(op.real, 0)
@@ -187,12 +187,73 @@ def test_stevens_operators_hermitian(J):
             assert np.allclose(np.imag(op), 0)
 
 
+@pytest.mark.parametrize(
+    "index", [[2, 0], 2, "20", (7, 0), (2,), (2, 0, 0), (2.0, 0), (True, 0), ([2], 0), None]
+)
+def test_stevens_operators_index_not_an_implemented_lm_raises_value_error(index):
+    """Anything but an implemented pair of integers (l, m) raises ValueError, a list included."""
+    with pytest.raises(ValueError):
+        StevensOperators(2.5)[index]
+
+
 @pytest.mark.parametrize(("l", "m"), [(7, 0), (2, 3), (2, -3), (-1, 0), (6, 7)])  # noqa: E741
-def test_stevens_operator_rejects_what_it_does_not_implement(l, m):  # noqa: E741
+def test_stevens_operators_reject_what_they_do_not_implement(l, m):  # noqa: E741
     with pytest.raises(ValueError):
-        stevens_operator(2.5, l, m)
+        StevensOperators(2.5)[l, m]
+    with pytest.raises(ValueError):
+        StevensOperators(2.5).stack([(2, 0), (l, m)])
 
 
-def test_stevens_operator_rejects_bad_j():
+def test_stevens_operators_reject_bad_j():
     with pytest.raises(ValueError):
-        stevens_operator(0.75, 2, 0)
+        StevensOperators(0.75)
+
+
+def test_stevens_operators_are_read_only_and_built_once():
+    """ops[l, m] is built once and read-only; writing it raises (ADR-0010)."""
+    ops = StevensOperators(2.5)
+    O20 = ops[2, 0]
+    assert O20 is ops[2, 0] and O20 is ops[(2, 0)]
+    with pytest.raises(ValueError):
+        O20[0, 0] = 99.0
+    assert np.array_equal(O20, np.diag([10.0, -2.0, -8.0, -8.0, -2.0, 10.0]))
+
+
+def test_one_instance_per_J():
+    """StevensOperators(J) is one object per J, shared by every caller (ADR-0010)."""
+    assert StevensOperators(2.5) is StevensOperators(5 / 2)
+    assert StevensOperators(2.5) is not StevensOperators(3.5)
+    with pytest.raises(AttributeError):
+        StevensOperators(2.5).J = 3.0
+
+
+@pytest.mark.parametrize("J", [0.5, 2.5, 8.0])
+def test_stack_is_the_operators_built_once_read_only(J):
+    """stack(indices)[k] is ops[indices[k]], complex, built once per tuple, read-only."""
+    ops = StevensOperators(J)
+    indices = [(2, 0), (4, -3), (6, 6), (0, 0)]
+    stack = ops.stack(indices)
+    n = int(2 * J + 1)
+    assert stack.shape == (4, n, n) and stack.dtype == complex
+    for k, index in enumerate(indices):
+        assert np.array_equal(stack[k], ops[index])
+    assert ops.stack(tuple(indices)) is stack
+    with pytest.raises(ValueError):
+        stack[0, 0, 0] = 1.0
+
+
+def test_two_ions_of_the_same_J_share_one_stack():
+    """Every Ion of the same J fills and uses the one instance's stack (ADR-0010).
+
+    Reads the private cache: an Ion's use of the shared stack has no public trace.
+    """
+    import qespace_cft as cft
+
+    indices = [(6, -5), (2, 1)]  # used by no other test, so the stack is new here
+    ops = cft.StevensOperators(6.0)  # Tb3+
+    assert tuple(indices) not in ops._stacks
+    p = cft.CrystalFieldParameters(indices, [1e-4, 0.1])
+    cft.Ion(cft.IonData("Tb"), p).hamiltonian
+    stack = ops._stacks[tuple(indices)]
+    cft.Ion(cft.IonData("Tb"), p.with_values([[2e-4, 0.2], [0.0, 0.3]])).hamiltonian
+    assert ops._stacks[tuple(indices)] is stack and ops.stack(indices) is stack

@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+- `qespace_cft` follows the drafts ADR-0010 to ADR-0013 (v2 unreleased):
+  `CrystalFieldParameters(indices, values, ...)` is a table of parameter
+  sets, `values` one set `(K,)` or N sets `(N, K)`, with
+  `with_values(values)`, stored in meV without a `units` attribute;
+  `Ion(ion_data, parameters, Bxyz)` takes the field `(3,)` or `(N, 3)` in
+  T, the values or the field with rows (not both) giving the axis N, its
+  arrays `[N] + core`, with `values` and `Bxyz` of every row and a `repr`
+  naming the rows; `get_degeneracies` and `summary` take `index`, and
+  `summary` prints the row's values and field; rows of length 0 are an
+  error; the
+  crystal-field part is one BLAS product, equal to the sum over the
+  indices to `config.rtol`; `StevensOperators(J)` replaces
+  `stevens_operator`, one instance per J, its operators and stacks built
+  once and read-only; the first observable,
+  `boltzmann_population(ion, temperature)`, takes the temperature as one
+  value or rows `(M,)` and returns `[N] + [M] + (2J+1,)` (ADR-0011).
+  Parameters, `Ion` and observables log at `DEBUG` (ADR-0009).
 - `qespace_cft` logs, as a trial of the draft ADR-0009:
   `config.log_level` (default `None`) gates every message at its source:
   `None` lets none out, a level name or number lets that level and above
