@@ -120,7 +120,7 @@ def test_n_and_m_of_equal_length_are_not_paired():
 
 @pytest.mark.parametrize(
     "temperature",
-    [[[1.0, 2.0]], np.ones((2, 2)), np.nan, [1.0, np.inf], 0.0, -1.0, [5.0, 0.0]],
+    [[[1.0, 2.0]], np.ones((2, 2)), np.nan, [1.0, np.inf], 0.0, -1.0, [5.0, 0.0], []],
 )
 def test_bad_temperature_raises(temperature):
     """Not one value or (M,), not finite, or not positive."""
@@ -131,6 +131,13 @@ def test_bad_temperature_raises(temperature):
 def test_ion_must_be_an_ion():
     with pytest.raises(TypeError):
         cft.boltzmann_population("Ce", 10.0)
+
+
+@pytest.mark.parametrize(("value", "core"), [(np.zeros(0), ()), (np.zeros((0, 3)), (3,)), ([], ())])
+def test_a_condition_without_rows_raises(value, core):
+    """No rows (length 0) is an error, not an empty result (ADR-0011, rule 5)."""
+    with pytest.raises(ValueError, match="no rows"):
+        _read_conditions(condition=(value, core))
 
 
 def test_conditions_of_different_row_lengths_raise():

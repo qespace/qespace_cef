@@ -42,7 +42,8 @@ def _read_conditions(**conditions) -> tuple[dict, int | None, dict]:
     ------
     ValueError
         For a condition of more than one row axis, a vector whose last axis
-        isn't 3, non-finite values, or rows of different lengths.
+        isn't 3, no rows (length 0), non-finite values, or rows of different
+        lengths (ADR-0011, rule 5).
     """
     arrays, lengths = {}, {}
     for name, (value, core) in conditions.items():
@@ -50,6 +51,8 @@ def _read_conditions(**conditions) -> tuple[dict, int | None, dict]:
         if array.shape == core:
             pass
         elif array.ndim == len(core) + 1 and array.shape[1:] == core:
+            if array.shape[0] == 0:
+                raise ValueError(f"{name} has no rows, shape {array.shape}: give at least one.")
             lengths[name] = array.shape[0]
         else:
             what = "a number" if core == () else f"a vector of {core[-1]} components"
@@ -96,8 +99,8 @@ def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64
     TypeError
         If ``ion`` is not an Ion.
     ValueError
-        If ``temperature`` is not one value or ``(M,)``, not finite, or not
-        positive (ADR-0011, rule 5).
+        If ``temperature`` is not one value or ``(M,)``, has no rows
+        (``(0,)``), is not finite, or not positive (ADR-0011, rule 5).
 
     Examples
     --------

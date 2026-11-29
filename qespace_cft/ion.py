@@ -71,7 +71,8 @@ class Ion:
     TypeError
         If ``ion_data`` or ``parameters`` has the wrong type.
     ValueError
-        If ``Bxyz`` is not ``(3,)`` or ``(N, 3)``, or not finite; or if both
+        If ``Bxyz`` is not ``(3,)`` or ``(N, 3)``, has no rows (``(0, 3)``,
+        ADR-0011 rule 5), or is not finite; or if both
         the parameter values and the field have rows, also of equal length.
 
     Examples
@@ -103,6 +104,8 @@ class Ion:
         B = np.array(Bxyz, dtype=float)
         if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
             raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
+        if B.shape[0] == 0:
+            raise ValueError("Bxyz has no rows, shape (0, 3): give (3,) or (N, 3), N >= 1.")
         if not np.all(np.isfinite(B)):
             raise ValueError("Bxyz must be finite.")
         value_rows, field_rows = parameters.values.ndim == 2, B.ndim == 2

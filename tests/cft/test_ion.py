@@ -166,10 +166,18 @@ def test_rows_of_both_values_and_field_raise(n_fields):
 
 @pytest.mark.parametrize(
     "Bxyz",
-    [1.0, [1.0, 0.0], [[0.0, 0.0]], np.zeros((2, 2, 3)), [0.0, np.nan, 0.0], [[np.inf, 0, 0]]],
+    [
+        1.0,
+        [1.0, 0.0],
+        [[0.0, 0.0]],
+        np.zeros((2, 2, 3)),
+        [0.0, np.nan, 0.0],
+        [[np.inf, 0, 0]],
+        np.zeros((0, 3)),
+    ],
 )
 def test_bad_field_raises(Bxyz):
-    """A field is (3,) or (N, 3), finite."""
+    """A field is (3,) or (N, 3), N >= 1 (ADR-0011, rule 5), finite."""
     with pytest.raises(ValueError):
         cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]), Bxyz)
 

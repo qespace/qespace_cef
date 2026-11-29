@@ -71,7 +71,7 @@ def test_with_values_does_not_warn_again():
 
 
 @pytest.mark.parametrize(
-    "values", [[1.0, 2.0, 3.0], [[1.0]], np.ones((2, 2, 2)), 1.0, [1.0, np.nan]]
+    "values", [[1.0, 2.0, 3.0], [[1.0]], np.ones((2, 2, 2)), 1.0, [1.0, np.nan], np.ones((0, 2))]
 )
 def test_with_values_checks_the_values(values):
     p = cft.CrystalFieldParameters([(2, 0), (4, 0)], [1.0, 0.1])
@@ -129,6 +129,8 @@ def test_other_notations_are_not_implemented(notation):
         ([(2, 0), (4, 0)], [[1.0], [2.0]]),
         ([(2, 0)], 1.0),
         ([(2, 0)], np.ones((2, 2, 1))),
+        ([(2, 0)], np.ones((0, 1))),
+        ([], np.ones((0, 0))),
     ],
 )
 def test_bad_indices_and_values_raise(indices, values):

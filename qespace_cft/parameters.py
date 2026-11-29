@@ -75,7 +75,8 @@ class CrystalFieldParameters:
     ValueError
         If ``units`` or ``point_group`` is unknown; an index is not two
         integers, has no Stevens operator or appears twice; ``values`` is
-        not ``(K,)`` or ``(N, K)`` for the K indices, or is not finite.
+        not ``(K,)`` or ``(N, K)`` for the K indices, has no rows
+        (``(0, K)``, ADR-0011 rule 5), or is not finite.
 
     Warns
     -----
@@ -165,7 +166,8 @@ class CrystalFieldParameters:
         Raises
         ------
         ValueError
-            If ``values`` is not ``(K,)`` or ``(N, K)``, or is not finite.
+            If ``values`` is not ``(K,)`` or ``(N, K)``, has no rows
+            (``(0, K)``), or is not finite.
         """
         new = object.__new__(CrystalFieldParameters)
         new._set(
@@ -194,6 +196,8 @@ def _checked_values(values: ArrayLike, K: int) -> np.ndarray:
     array = np.asarray(values, dtype=float)
     if array.ndim not in (1, 2) or array.shape[-1] != K:
         raise ValueError(f"values must have shape (K,) or (N, K) with K = {K}, got {array.shape}.")
+    if array.ndim == 2 and array.shape[0] == 0:
+        raise ValueError(f"values have no rows, shape {array.shape}: give (K,) or (N, K), N >= 1.")
     if not np.all(np.isfinite(array)):
         raise ValueError("values must be finite.")
     return array
