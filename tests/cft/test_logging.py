@@ -158,7 +158,7 @@ def test_ion_messages_once_each(log_level, caplog):
     ],
 )
 def test_solve_message_counts_the_hamiltonians(log_level, caplog, values, Bxyz, built, solved):
-    """C3: 'solved N Hamiltonians, size n, in t s', whichever input has the rows."""
+    """C3: 'solved N Hamiltonians, size 2J+1, in t s', whichever input has the rows."""
     log_level("DEBUG")
     p = cft.CrystalFieldParameters([(2, 0)], values)
     cft.Ion(cft.IonData("Ce"), p, Bxyz).energies
