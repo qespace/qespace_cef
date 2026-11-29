@@ -43,7 +43,10 @@ cft`, built next to the unchanged `qespace_cef` until 2.0, when
   field is given as rows; the rows of that one are the `Ion`'s N
   Hamiltonians. Both as rows raise `ValueError`, also when their lengths
   are equal: such a calculation is built as one `Ion` per field. The `Ion`
-  holds the Hamiltonians, the eigensystems and J in the eigenbases.
+  holds the Hamiltonians, the eigensystems and J in the eigenbases. With
+  the axis N it gives the values and the field of every row, the one given
+  once repeated, so a row reads the same whichever input had the rows;
+  its text forms say which one did.
 - `cft.StevensOperators(J)`: the Stevens operators of CONV-0001 for one J,
   each built once and returned read-only, and stacks of them for a list of
   indices, built once per list. One instance per J serves every `Ion`.

@@ -44,7 +44,8 @@ Option 3, for every observable `f(ion, conditions…, settings…)`:
    length: values `(1, K)` give an axis N of length 1, a list of one value
    a row axis of length 1. N and M are never paired: a result over both is
    their grid.
-5. Rows of different lengths, a condition of more than one axis, a vector
+5. Rows of different lengths, no rows (length 0), a condition of more
+   than one axis, a vector
    whose last axis isn't 3, and non-finite values raise `ValueError`.
 
 The core axes, as ADR-0007: a vector's components last, in the frame of
