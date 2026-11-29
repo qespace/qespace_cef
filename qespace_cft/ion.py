@@ -217,13 +217,15 @@ class Ion:
 
     def _build_hamiltonian(self) -> NDArray[np.complex128]:
         J = self.ion_data.J
-        n = int(2 * J + 1)
+        dim = int(2 * J + 1)
         # The crystal-field part, once: one BLAS product of the values (K,) or (N, K)
         # with the operators of the indices, stacked once per J (StevensOperators).
-        stack = StevensOperators(J).stack(self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
+        stack = (
+            StevensOperators(J).stack(self.parameters.indices).reshape(-1, dim * dim)
+        )  # (K, (2J+1)^2)
         values = self.parameters.values
         H_cef = values @ stack.real + 1j * (values @ stack.imag)
-        H_cef = H_cef.reshape(values.shape[:-1] + (n, n))
+        H_cef = H_cef.reshape(values.shape[:-1] + (dim, dim))
         # The Zeeman term +gJ muB J.B (CONV-0006), for each field; one of the two has rows.
         zeeman = (
             self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self._field, self._J_free())
@@ -238,16 +240,16 @@ class Ion:
 
     def _solve(self) -> tuple[np.ndarray, np.ndarray]:
         H = self.hamiltonian
-        n = H.shape[-1]
+        dim = H.shape[-1]
         # Solve H minus its mean and add the mean back: the eigensolver's error
         # scales with the spread of the energies, not with a shift (CONV-0015).
         start = time.perf_counter()
-        mean = np.trace(H, axis1=-2, axis2=-1).real / n
-        values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+        mean = np.trace(H, axis1=-2, axis2=-1).real / dim
+        values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(dim))
         _log.debug(
             "solved %s, size %d, in %.3g s",
             _axis_text(self._axis, "Hamiltonians"),
-            n,
+            dim,
             time.perf_counter() - start,
         )
         return _read_only(values + mean[..., np.newaxis]), _read_only(vectors)

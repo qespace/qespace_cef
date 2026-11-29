@@ -120,11 +120,11 @@ def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64
 class _Thermal(NamedTuple):
     """What every thermal observable needs, for one call (private)."""
 
-    E: np.ndarray  # [N] + [1] + (n,), meV, ascending, the Ion's (CONV-0014)
-    dE: np.ndarray  # [N] + [1] + (n,), E - E_0 >= 0, meV
+    E: np.ndarray  # [N] + [1] + (2J+1,), meV, ascending, the Ion's (CONV-0014)
+    dE: np.ndarray  # [N] + [1] + (2J+1,), E - E_0 >= 0, meV
     kT: np.ndarray  # [M] + (1,), meV, so that it broadcasts against the states
     z: np.ndarray  # [N] + [M], sum of exp(-dE/kT) >= 1
-    p: np.ndarray  # [N] + [M] + (n,), the populations
+    p: np.ndarray  # [N] + [M] + (2J+1,), the populations
     M: int | None  # the rows of temperature, None for one value
 
 
@@ -136,12 +136,12 @@ def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
     T = arrays["temperature"]
     if np.any(T <= 0):
         raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
-    E = ion.energies  # [N] + (n,), ascending
+    E = ion.energies  # [N] + (2J+1,), ascending
     if M is not None:
-        E = E[..., np.newaxis, :]  # [N] + (1, n)
+        E = E[..., np.newaxis, :]  # [N] + (1, 2J+1)
     kT = C.k_B * T[..., np.newaxis]  # [M] + (1,), meV
     dE = E - E[..., :1]  # >= 0: no exponential overflows, the ground state gives 1
-    weights = np.exp(-dE / kT)  # [N] + [M] + (n,)
+    weights = np.exp(-dE / kT)  # [N] + [M] + (2J+1,)
     z = weights.sum(axis=-1)
     _log.debug(
         "%s: %s, %s; temperature %s",
@@ -290,9 +290,9 @@ def magnetization(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     [0.0, 0.0, 2.142857]
     """
     thermal = _thermal(ion, temperature, "magnetization")
-    moment = ion.magnetic_moment  # [N] + (n, 3)
+    moment = ion.magnetic_moment  # [N] + (2J+1, 3)
     if thermal.M is not None:
-        moment = moment[..., np.newaxis, :, :]  # [N] + (1, n, 3)
+        moment = moment[..., np.newaxis, :, :]  # [N] + (1, 2J+1, 3)
     return np.einsum("...n,...na->...a", thermal.p, moment)
 
 
@@ -367,40 +367,40 @@ def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     """
     thermal = _thermal(ion, temperature, "susceptibility")
     E, p, kT = thermal.E, thermal.p, thermal.kT[..., np.newaxis]  # kT: [M] + (1, 1)
-    n = E.shape[-1]
-    Jxyz = ion.Jxyz  # [N] + (3, n, n), <n|J_a|m>
+    dim = E.shape[-1]
+    Jxyz = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
     # The degenerate pairs: two states of one level of CONV-0015, for each Hamiltonian.
     spread = ion.energies[..., -1] - ion.energies[..., 0]  # [N]
     tolerance = config.rtol * np.maximum(spread, config.E_floor)
-    gaps = np.diff(ion.energies, axis=-1) > tolerance[..., np.newaxis]  # [N] + (n-1,)
+    gaps = np.diff(ion.energies, axis=-1) > tolerance[..., np.newaxis]  # [N] + (2J,)
     level = np.concatenate([np.zeros(gaps.shape[:-1] + (1,), int), np.cumsum(gaps, -1)], -1)
-    degenerate = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (n, n)
-    jumps = ion.excitation_energies  # [N] + (n, n), [n, m] = E_m - E_n
+    degenerate = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (2J+1, 2J+1)
+    jumps = ion.excitation_energies  # [N] + (2J+1, 2J+1), [n, m] = E_m - E_n
     up = (jumps > 0) & ~degenerate  # the van Vleck pairs E_m > E_n; their mirrors E_m < E_n
-    curie = degenerate & ~np.eye(n, dtype=bool)  # n = m apart: summed with the term in <J>
+    curie = degenerate & ~np.eye(dim, dtype=bool)  # n = m apart: summed with the term in <J>
     if thermal.M is not None:
         curie, jumps, up = (a[..., np.newaxis, :, :] for a in (curie, jumps, up))
-    p_n = p[..., :, np.newaxis]  # [N] + [M] + (n, 1)
+    p_n = p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
     jumps_up = np.where(up, jumps, 1.0)  # > 0 where used: expm1 of a negative number
     w_up = np.where(up, p_n * -np.expm1(-jumps_up / kT) / jumps_up, 0.0)
     W = np.where(curie, p_n / kT, 0.0) + w_up + np.swapaxes(w_up, -1, -2)
-    # Re(<n|J_a|m><m|J_b|n>) = Re(J_a[n, m] conj(J_b[n, m])), Hermitian J_b: [N] + (n^2, 9)
+    # Re(<n|J_a|m><m|J_b|n>) = Re(J_a[n, m] conj(J_b[n, m])), Hermitian J_b: [N] + ((2J+1)^2, 9)
     pairs = np.einsum("...anm,...bnm->...nmab", Jxyz, Jxyz.conj()).real.reshape(
-        Jxyz.shape[:-3] + (n * n, 9)
+        Jxyz.shape[:-3] + (dim * dim, 9)
     )
-    W_flat = W.reshape(W.shape[:-2] + (n * n,))
+    W_flat = W.reshape(W.shape[:-2] + (dim * dim,))
     if thermal.M is None:
         chi = (W_flat[..., np.newaxis, :] @ pairs)[..., 0, :]  # [N] + (9,)
     else:
-        chi = W_flat @ pairs  # [N] + (M, n^2) @ [N] + (n^2, 9) = [N] + (M, 9)
+        chi = W_flat @ pairs  # [N] + (M, (2J+1)^2) @ [N] + ((2J+1)^2, 9) = [N] + (M, 9)
     chi = chi.reshape(chi.shape[:-1] + (3, 3))
     # The Curie terms n = m minus the term in <J> (CONV-0016), as one sum:
     # sum_n p_n J_a,nn J_b,nn - <J_a><J_b> = sum_n p_n (J_a,nn - <J_a>)(J_b,nn - <J_b>).
-    diagonal = np.diagonal(Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, n)
+    diagonal = np.diagonal(Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, 2J+1)
     if thermal.M is not None:
-        diagonal = diagonal[..., np.newaxis, :, :]  # [N] + (1, 3, n)
+        diagonal = diagonal[..., np.newaxis, :, :]  # [N] + (1, 3, 2J+1)
     mean_J = np.einsum("...n,...an->...a", p, diagonal)  # [N] + [M] + (3,); 0 at B = 0
-    deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, n)
+    deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, 2J+1)
     chi = chi + np.einsum("...n,...an,...bn->...ab", p, deviation, deviation) / kT
     return ion.ion_data.gJ**2 * C.mu_B * chi
 

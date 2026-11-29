@@ -53,8 +53,8 @@ def test_equal_v1_in_each_field_and_temperature(name, pars):
     and v1's energies, equal to v2's to 1e-12 of their spread.
     """
     p = cft.boltzmann_population(_ion(name, pars, FIELDS), TEMPERATURES)
-    n = int(2 * v1.Ion(name).J + 1)
-    assert p.shape == (len(FIELDS), len(TEMPERATURES), n)
+    dim = int(2 * v1.Ion(name).J + 1)
+    assert p.shape == (len(FIELDS), len(TEMPERATURES), dim)
     for k, B in enumerate(FIELDS):
         old = _v1(name, pars, -np.asarray(B))
         for j, T in enumerate(TEMPERATURES):
@@ -110,7 +110,7 @@ def test_rows_equal_single_calls():
 
 
 def test_n_and_m_of_equal_length_are_not_paired():
-    """N = M = 3 gives (3, 3, n), not (3, n): rows of a condition never pair with the axis N."""
+    """N = M = 3 gives (3, 3, 2J+1), not (3, 2J+1): rows of a condition never pair with the axis N."""
     p = cft.boltzmann_population(_ion(*CASES[0], n_sets=3), [2.0, 5.0, 10.0])
     assert p.shape == (3, 3, 6)
 

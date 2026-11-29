@@ -46,16 +46,16 @@ def test_conv_0005_jplus_condon_shortley(J):
     with m = m_{i+1}.
     """
     ms = _m_values(J)
-    n = len(ms)
-    expected = np.zeros((n, n))
-    for i in range(n - 1):
+    dim = len(ms)
+    expected = np.zeros((dim, dim))
+    for i in range(dim - 1):
         m = ms[i + 1]
         expected[i, i + 1] = math.sqrt(J * (J + 1) - m * (m + 1))
     Jp = J_p(J)
     assert np.isrealobj(Jp)
     assert np.all(np.diag(Jp, 1) >= 0)
     assert _close(Jp, expected)
-    assert np.count_nonzero(Jp[~np.eye(n, k=1, dtype=bool)]) == 0
+    assert np.count_nonzero(Jp[~np.eye(dim, k=1, dtype=bool)]) == 0
 
 
 @pytest.mark.parametrize("J", J_VALUES)
@@ -233,8 +233,8 @@ def test_stack_is_the_operators_built_once_read_only(J):
     ops = StevensOperators(J)
     indices = [(2, 0), (4, -3), (6, 6), (0, 0)]
     stack = ops.stack(indices)
-    n = int(2 * J + 1)
-    assert stack.shape == (4, n, n) and stack.dtype == complex
+    dim = int(2 * J + 1)
+    assert stack.shape == (4, dim, dim) and stack.dtype == complex
     for k, index in enumerate(indices):
         assert np.array_equal(stack[k], ops[index])
     assert ops.stack(tuple(indices)) is stack

@@ -146,7 +146,7 @@ class _Jmatrices:
 
     def __init__(self, J: float):
         self.JJ = J * (J + 1.0)
-        self.n = int(2 * J + 1)
+        self.dim = int(2 * J + 1)
         self.Jz = J_z(J)
         self.Jp = J_p(J)
         self.Jm = J_m(J)
@@ -168,7 +168,7 @@ def _sym(A, B):
 
 
 def _O00(j):
-    return np.eye(j.n)
+    return np.eye(j.dim)
 
 
 def _O11(j):
@@ -192,7 +192,7 @@ def _O2m1(j):
 
 
 def _O20(j):
-    return 3 * _dot(j.Jz, j.Jz) - j.JJ * np.eye(j.n)
+    return 3 * _dot(j.Jz, j.Jz) - j.JJ * np.eye(j.dim)
 
 
 def _O21(j):
@@ -212,7 +212,7 @@ def _O3m2(j):
 
 
 def _O3m1(j):
-    Y = 5 * _dot(j.Jz, j.Jz) - (j.JJ + 0.5) * np.eye(j.n)
+    Y = 5 * _dot(j.Jz, j.Jz) - (j.JJ + 0.5) * np.eye(j.dim)
     return _sym(j.Jy, Y)
 
 
@@ -221,7 +221,7 @@ def _O30(j):
 
 
 def _O31(j):
-    Y = 5 * _dot(j.Jz, j.Jz) - (j.JJ + 0.5) * np.eye(j.n)
+    Y = 5 * _dot(j.Jz, j.Jz) - (j.JJ + 0.5) * np.eye(j.dim)
     return _sym(j.Jx, Y)
 
 
@@ -242,7 +242,7 @@ def _O4m3(j):
 
 
 def _O4m2(j):
-    Y = 7 * _dot(j.Jz, j.Jz) - (j.JJ + 5) * np.eye(j.n)
+    Y = 7 * _dot(j.Jz, j.Jz) - (j.JJ + 5) * np.eye(j.dim)
     return _sym(_O2m2(j), Y)
 
 
@@ -253,7 +253,9 @@ def _O4m1(j):
 
 def _O40(j):
     return (
-        35 * _mp(j.Jz, 4) - (30 * j.JJ - 25) * _mp(j.Jz, 2) + (3 * j.JJ**2 - 6 * j.JJ) * np.eye(j.n)
+        35 * _mp(j.Jz, 4)
+        - (30 * j.JJ - 25) * _mp(j.Jz, 2)
+        + (3 * j.JJ**2 - 6 * j.JJ) * np.eye(j.dim)
     )
 
 
@@ -263,7 +265,7 @@ def _O41(j):
 
 
 def _O42(j):
-    Y = 7 * _dot(j.Jz, j.Jz) - (j.JJ + 5) * np.eye(j.n)
+    Y = 7 * _dot(j.Jz, j.Jz) - (j.JJ + 5) * np.eye(j.dim)
     return _sym(_O22(j), Y)
 
 
@@ -292,12 +294,12 @@ def _O5m4(j):
 
 
 def _O53(j):
-    Y = 9 * _dot(j.Jz, j.Jz) - (j.JJ + 33.0 / 2) * np.eye(j.n)
+    Y = 9 * _dot(j.Jz, j.Jz) - (j.JJ + 33.0 / 2) * np.eye(j.dim)
     return _sym(_O33(j), Y)
 
 
 def _O5m3(j):
-    Y = 9 * _dot(j.Jz, j.Jz) - (j.JJ + 33.0 / 2) * np.eye(j.n)
+    Y = 9 * _dot(j.Jz, j.Jz) - (j.JJ + 33.0 / 2) * np.eye(j.dim)
     return _sym(_O3m3(j), Y)
 
 
@@ -312,7 +314,7 @@ def _O5m2(j):
 
 
 def _Y5(j):
-    return 21 * _mp(j.Jz, 4) - 14 * j.JJ * _mp(j.Jz, 2) + (j.JJ**2 - j.JJ + 1.5) * np.eye(j.n)
+    return 21 * _mp(j.Jz, 4) - 14 * j.JJ * _mp(j.Jz, 2) + (j.JJ**2 - j.JJ + 1.5) * np.eye(j.dim)
 
 
 def _O51(j):
@@ -348,7 +350,7 @@ def _O6m5(j):
 
 
 def _Y64(j):
-    return 11 * _dot(j.Jz, j.Jz) - (j.JJ + 38) * np.eye(j.n)
+    return 11 * _dot(j.Jz, j.Jz) - (j.JJ + 38) * np.eye(j.dim)
 
 
 def _O64(j):
@@ -375,7 +377,7 @@ def _Y62(j):
     return (
         33 * _mp(j.Jz, 4)
         - (18 * j.JJ + 123) * _dot(j.Jz, j.Jz)
-        + (j.JJ**2 + 10 * j.JJ + 102) * np.eye(j.n)
+        + (j.JJ**2 + 10 * j.JJ + 102) * np.eye(j.dim)
     )
 
 
@@ -406,7 +408,7 @@ def _O60(j):
         231 * _mp(j.Jz, 6)
         - (315 * j.JJ - 735) * _mp(j.Jz, 4)
         + (105 * j.JJ**2 - 525 * j.JJ + 294) * _dot(j.Jz, j.Jz)
-        - (5 * j.JJ**3 - 40 * j.JJ**2 + 60 * j.JJ) * np.eye(j.n)
+        - (5 * j.JJ**3 - 40 * j.JJ**2 + 60 * j.JJ) * np.eye(j.dim)
     )
 
 
@@ -529,8 +531,8 @@ class StevensOperators:
         indices = [tuple(i) if isinstance(i, (list, tuple)) else i for i in indices]
         key = tuple(_lm_key(index) for index in indices)
         if key not in self._stacks:
-            n = int(2 * self.J + 1)
-            stack = np.zeros((len(key), n, n), dtype=complex)
+            dim = int(2 * self.J + 1)
+            stack = np.zeros((len(key), dim, dim), dtype=complex)
             for k, index in enumerate(indices):
                 stack[k] = self[index]
             stack.flags.writeable = False

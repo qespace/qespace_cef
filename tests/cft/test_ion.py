@@ -43,9 +43,9 @@ def _table(pars):
     columns = [np.ravel(v) for v in pars.values()]
     if all(c.size == 1 for c in columns):
         return cft.CrystalFieldParameters(indices, [float(c[0]) for c in columns])
-    n = max(c.size for c in columns)
+    n_sets = max(c.size for c in columns)
     return cft.CrystalFieldParameters(
-        indices, np.column_stack([np.broadcast_to(c, (n,)) for c in columns])
+        indices, np.column_stack([np.broadcast_to(c, (n_sets,)) for c in columns])
     )
 
 
@@ -75,9 +75,9 @@ def test_hamiltonian_equals_v1(name, pars):
     assert np.allclose(H, H.conj().T, rtol=0, atol=1e-14 * np.abs(H).max())
 
 
-def _sets(name, pars, n=4):
-    """n sets: the parameters of one case scaled by 0.5 ... 1.5, one row each."""
-    scale = np.linspace(0.5, 1.5, n)
+def _sets(name, pars, n_sets=4):
+    """n_sets sets: the parameters of one case scaled by 0.5 ... 1.5, one row each."""
+    scale = np.linspace(0.5, 1.5, n_sets)
     return {lm: v * scale for lm, v in pars.items()}, [
         {lm: v * f for lm, v in pars.items()} for f in scale
     ]
@@ -88,9 +88,9 @@ def test_n_sets_equal_v1_and_a_loop(name, pars):
     """N = 4 sets: H, energies and level projectors of each set equal v1's and the single-set Ion's."""
     table, singles = _sets(name, pars)
     ion = _ion(name, table)
-    n = int(2 * ion.ion_data.J + 1)
-    assert ion.hamiltonian.shape == (4, n, n) and ion.energies.shape == (4, n)
-    assert ion.eigenvectors.shape == (4, n, n) and ion.Jxyz.shape == (4, 3, n, n)
+    dim = int(2 * ion.ion_data.J + 1)
+    assert ion.hamiltonian.shape == (4, dim, dim) and ion.energies.shape == (4, dim)
+    assert ion.eigenvectors.shape == (4, dim, dim) and ion.Jxyz.shape == (4, 3, dim, dim)
     for k, single in enumerate(singles):
         one, old = _ion(name, single), _v1(name, single)
         H_one = (
@@ -203,20 +203,22 @@ def test_index_required_for_an_axis_of_one(values, Bxyz):
 # --- rows describe themselves (C1, draft ADR-0010) ------------------------------------
 
 
-def _set_rows_and_field_rows(n=4):
-    """Two kinds of Ce3+ Ion whose rows coincide: n parameter sets in one field, one set in n fields.
+def _set_rows_and_field_rows(n_rows=4):
+    """Two kinds of Ce3+ Ion whose rows coincide: n_rows parameter sets in one field, one set in
+    n_rows fields.
 
     Row k: the parameters of CASES[1] scaled by 0.5 ... 1.5, in the field FIELDS[2]. Returns
-    the rows (n, K) in meV, the field, the Ion of n sets and the n Ions of n fields (one per set).
+    the rows (n_rows, K) in meV, the field, the Ion of n_rows sets and the n_rows Ions of n_rows
+    fields (one per set).
     """
-    _, singles = _sets(*CASES[1], n=n)
+    _, singles = _sets(*CASES[1], n_sets=n_rows)
     indices = list(CASES[1][1])
     rows = np.array([[single[lm] for lm in indices] for single in singles])
     field = FIELDS[2]
     by_sets = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows), field)
     by_fields = [
-        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows[k]), [field] * n)
-        for k in range(n)
+        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows[k]), [field] * n_rows)
+        for k in range(n_rows)
     ]
     return rows, field, by_sets, by_fields
 
