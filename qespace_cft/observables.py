@@ -14,10 +14,9 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from . import config
 from . import constants as C
 from ._logging import get_logger
-from .ion import Ion
+from .ion import Ion, _level_index
 
 __all__ = ["boltzmann_population", "thermodynamics", "magnetization", "susceptibility"]
 
@@ -370,10 +369,7 @@ def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
     dim = E.shape[-1]
     Jxyz = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
     # The degenerate pairs: two states of one level of CONV-0015, for each Hamiltonian.
-    spread = ion.energies[..., -1] - ion.energies[..., 0]  # [N]
-    tolerance = config.rtol * np.maximum(spread, config.E_floor)
-    gaps = np.diff(ion.energies, axis=-1) > tolerance[..., np.newaxis]  # [N] + (2J,)
-    level = np.concatenate([np.zeros(gaps.shape[:-1] + (1,), int), np.cumsum(gaps, -1)], -1)
+    level = _level_index(ion.energies)  # [N] + (2J+1,)
     degenerate = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (2J+1, 2J+1)
     jumps = ion.excitation_energies  # [N] + (2J+1, 2J+1), [n, m] = E_m - E_n
     up = (jumps > 0) & ~degenerate  # the van Vleck pairs E_m > E_n; their mirrors E_m < E_n

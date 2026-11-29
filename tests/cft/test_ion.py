@@ -736,3 +736,51 @@ def test_summary_in_a_field_equals_v1():
     theirs = _printed_basis(old.summary(precision=12), labels)
     for a, b in zip(mine, theirs):
         assert np.allclose(a, b, rtol=0, atol=1e-9)
+
+
+# --- the levels of CONV-0015 in one place: _level_index ------------------------------------
+
+
+def test_level_index_equals_levels_and_get_degeneracies():
+    """_level_index, the private grouping every level-based result uses, for N = 4 fields:
+    each row has the levels of _levels and of get_degeneracies (CONV-0015)."""
+    from qespace_cft.ion import _level_index, _levels
+
+    for name, pars in CASES:
+        ion = _ion(name, pars, FIELDS)
+        level = _level_index(ion.energies)
+        assert level.shape == ion.energies.shape and level.dtype == np.int64
+        for k in range(len(FIELDS)):
+            slices = _levels(ion.energies[k])
+            assert [s.stop - s.start for s in slices] == [
+                d for _, d in ion.get_degeneracies(index=k)
+            ]
+            for j, s in enumerate(slices):
+                assert np.all(level[k, s] == j)
+
+
+@pytest.mark.parametrize(("gap", "levels"), [(0.5, 3), (2.0, 5), (6.0, 6)])  # tolerances
+def test_level_index_near_the_tolerance(gap, levels):
+    """Ce3+, B20 = 1 meV: three doublets |+-5/2>, |+-3/2>, |+-1/2>, split by a field along z
+    by gap, 3/5 gap and 1/5 gap times config.rtol * spread; a doublet is two levels where its
+    splitting exceeds the tolerance: 3, 5 or 6 levels, the field-free row 3."""
+    from qespace_cft.ion import _level_index
+
+    ion = _ion("Ce", {(2, 0): 1.0})
+    spread = np.ptp(ion.energies)  # 18 meV, > E_floor
+    tolerance = cft.config.rtol * spread
+    # the splitting of the ground doublet |+-5/2> is gJ muB B (2 * 5/2) = 5 gJ muB B
+    B = gap * tolerance / (5 * ion.ion_data.gJ * MU_B)  # T
+    split = ion.with_field([(0.0, 0.0, B), (0.0, 0.0, 0.0)])
+    level = _level_index(split.energies)
+    assert level[0, -1] + 1 == levels and level[1, -1] + 1 == 3
+    assert len(split.get_degeneracies(index=0)) == levels
+
+
+def test_level_index_reads_the_tolerance_at_call_time(monkeypatch):
+    from qespace_cft.ion import _level_index
+
+    E = np.array([0.0, 1e-6, 1.0, 2.0])  # meV
+    assert _level_index(E).tolist() == [0, 1, 2, 3]
+    monkeypatch.setattr(cft.config, "rtol", 1e-5)
+    assert _level_index(E).tolist() == [0, 0, 1, 2]

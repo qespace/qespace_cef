@@ -537,9 +537,22 @@ def _axis_text(axis: tuple, what: str = "Hamiltonians") -> str:
     return "one Hamiltonian" if axis == () else f"{axis[0]} {what}"
 
 
-def _levels(energies: np.ndarray) -> list[slice]:
-    """The levels of CONV-0015 as slices of the ascending energies of one point."""
+def _level_index(energies: np.ndarray) -> np.ndarray:
+    """The level of each state by CONV-0015, ints 0, 1, ... of shape [N] + (2J+1,).
+
+    For ascending energies ``[N] + (2J+1,)`` of each Hamiltonian, a new level
+    starts where the gap to the state below exceeds
+    ``config.rtol * max(E_max - E_min, config.E_floor)``, read at call time.
+    """
     E = np.asarray(energies, dtype=float)
-    tolerance = config.rtol * max(float(E[-1] - E[0]), config.E_floor)
-    bounds = [0, *(np.flatnonzero(np.diff(E) > tolerance) + 1).tolist(), E.size]
+    tolerance = config.rtol * np.maximum(E[..., -1] - E[..., 0], config.E_floor)  # [N]
+    starts = np.diff(E, axis=-1) > tolerance[..., np.newaxis]  # [N] + (2J,)
+    first = np.zeros(starts.shape[:-1] + (1,), dtype=np.int64)
+    return np.concatenate([first, np.cumsum(starts, axis=-1, dtype=np.int64)], axis=-1)
+
+
+def _levels(energies: np.ndarray) -> list[slice]:
+    """The levels of CONV-0015 as slices of the ascending energies of one Hamiltonian."""
+    level = _level_index(energies)
+    bounds = [0, *(np.flatnonzero(np.diff(level)) + 1).tolist(), level.size]
     return [slice(start, stop) for start, stop in zip(bounds[:-1], bounds[1:])]
