@@ -199,8 +199,8 @@ for label, direction in (("a", [1.0, 0, 0]), ("c", [0, 0, 1.0])):
     inverse_chi[label] = 1 / (chi_MB * TO_M3_PER_MOL) / 1e6  # 10^6 mol m^-3
     k = np.argmin(np.abs(T - 300))
     print(
-        f"H || {label}, 1 T, 300 K: M/B = {chi_MB[k]:.5f}, dM/dB = {chi_diff[k]:.5f} μB/T; "
-        f"1/χ = {inverse_chi[label][k]:.2f} x 10^6 mol m^-3"
+        f"H || {label}, 1 T, 300 K: M/B = {chi_MB[k]:.5f}, dM/dB = {chi_diff[k]:.5f} muB/T; "
+        f"1/chi = {inverse_chi[label][k]:.2f} x 10^6 mol m^-3"
     )
 # Read by eye at 300 K (# approx): a about 15.3, c about 14.3 x 10^6 mol m^-3.
 print("  figure at 300 K (read, approx): a 15.3, c 14.3 x 10^6 mol m^-3")

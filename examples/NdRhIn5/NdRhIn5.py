@@ -126,10 +126,10 @@ chi = cft.susceptibility(ion, T)  # (300, 3, 3) μB/T per ion
 chi_100 = chi[:, 0, 0] * EMU_PER_MOL
 chi_001 = chi[:, 2, 2] * EMU_PER_MOL
 k300 = -1
-print(f"χ at 300 K, emu/mol: [100] {chi_100[k300]:.5f}, [001] {chi_001[k300]:.5f}")
-print(f"1/χ at 300 K, mol/emu: [100] {1 / chi_100[k300]:.1f}, [001] {1 / chi_001[k300]:.1f}")
+print(f"chi at 300 K, emu/mol: [100] {chi_100[k300]:.5f}, [001] {chi_001[k300]:.5f}")
+print(f"1/chi at 300 K, mol/emu: [100] {1 / chi_100[k300]:.1f}, [001] {1 / chi_001[k300]:.1f}")
 # Read by eye at 300 K (# approx): [100] about 205, [001] about 188 mol/emu.
-print("  figure at 300 K (read, approx): [100] 205, [001] 188 mol/emu (with λ and χ0)")
+print("  figure at 300 K (read, approx): [100] 205, [001] 188 mol/emu (with lambda and chi0)")
 
 # --- Magnetisation at 1.3 K (CONV-0006) ----------------------------------------
 # WISH: the paper's M(H) includes the molecular field and the metamagnetic
@@ -143,7 +143,7 @@ for label, M in M_curves.items():
     print(
         f"M at 1.3 K along {label}: "
         + ", ".join(f"{b:g} T {M[np.argmin(abs(B - b))]:.2f}" for b in (1, 10, 20, 30, 50))
-        + " μB/Nd"
+        + " muB/Nd"
     )
 # Read by eye (# approx): [001] calculated 2.5 μB at every field; [100]
 # calculated about 0.8 at 22 T, 2.0 at 35 T, 2.45 at 50 T.
