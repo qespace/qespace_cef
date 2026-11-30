@@ -13,6 +13,7 @@ is not expected on the PATH.
 ```bash
 uv sync                      # the package and the dev group into .venv
 uv sync --group symbolic     # also sympy, for qespace_cef/symbolic
+uv sync --group crosscheck   # also PyCrystalField (pinned) and PyYAML, for tests/crosscheck
 ```
 
 Dependencies: `numpy>=1.26` at run time; the groups `dev` (pytest, ruff, nox,
@@ -34,8 +35,28 @@ uv run pytest -m perf -s          # the performance stubs, with timings
 uv run pytest --doctest-modules qespace_cef qespace_cft --ignore=qespace_cef/symbolic
 uv run ruff check .
 uv run ruff format --check .      # `uv run ruff format .` to apply
-uv run nox                        # before a release: numpy x Python matrix
+uv run nox                        # before a release: numpy x Python matrix and crosscheck
 ```
+
+### Against PyCrystalField
+
+`tests/crosscheck/` compares `qespace_cft` with PyCrystalField, pinned in
+`pyproject.toml` (the dependency group `crosscheck`); every difference of
+conventions is named in `tests/crosscheck/_pcf.py`. The tests have the
+marker `crosscheck` and are deselected by default; without the group they
+are skipped. They take about 10 s.
+
+```bash
+uv run --group crosscheck pytest -m crosscheck   # the live comparisons
+uv run nox -s crosscheck                         # the same in a fresh environment
+```
+
+Run them in the checks of a branch that touches the Hamiltonian or the
+observables, in the review of such a branch, and before a release. The
+default suite checks `qespace_cft` against `tests/data/pycrystalfield_references.json`
+without PyCrystalField. That file is written by
+`uv run --group crosscheck python tests/crosscheck/write_references.py` and
+regenerated only when the pin of PyCrystalField changes (CLAUDE.md 6.7).
 
 `uv run pytest` reports the known problems from `AUDIT.md` as `xfailed`.
 They are strict: a fixed problem shows as a failure (XPASS) until its
