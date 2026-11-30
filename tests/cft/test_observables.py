@@ -1,4 +1,4 @@
-"""Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): ``boltzmann_population``.
+"""Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): the thermal observables.
 
 v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
@@ -53,8 +53,8 @@ def test_equal_v1_in_each_field_and_temperature(name, pars):
     and v1's energies, equal to v2's to 1e-12 of their spread.
     """
     p = cft.boltzmann_population(_ion(name, pars, FIELDS), TEMPERATURES)
-    n = int(2 * v1.Ion(name).J + 1)
-    assert p.shape == (len(FIELDS), len(TEMPERATURES), n)
+    dim = int(2 * v1.Ion(name).J + 1)
+    assert p.shape == (len(FIELDS), len(TEMPERATURES), dim)
     for k, B in enumerate(FIELDS):
         old = _v1(name, pars, -np.asarray(B))
         for j, T in enumerate(TEMPERATURES):
@@ -110,7 +110,7 @@ def test_rows_equal_single_calls():
 
 
 def test_n_and_m_of_equal_length_are_not_paired():
-    """N = M = 3 gives (3, 3, n), not (3, n): rows of a condition never pair with the axis N."""
+    """N = M = 3 gives (3, 3, 2J+1), not (3, 2J+1): rows of a condition never pair with the axis N."""
     p = cft.boltzmann_population(_ion(*CASES[0], n_sets=3), [2.0, 5.0, 10.0])
     assert p.shape == (3, 3, 6)
 
@@ -152,3 +152,517 @@ def test_conditions_of_different_row_lengths_raise():
     assert M == 200 and read == {"temperature": "200 rows", "Q": "200 rows"}
     _, M, read = _read_conditions(temperature=(10.0, ()), Q=((0.0, 0.0, 1.0), (3,)))
     assert M is None and read == {"temperature": "one value", "Q": "one value"}
+
+
+# --- thermodynamics (ADR-0012, CONV-0003, CONV-0014) ---------------------------------------
+
+# CODATA 2022 (NIST): k_B = 1.380649e-23 J/K exact, e = 1.602176634e-19 C exact,
+# mu_B = 9.2740100657(29)e-24 J/T.
+K_B = 1e3 * 1.380649e-23 / 1.602176634e-19  # meV/K
+MU_B = 1e3 * 9.2740100657e-24 / 1.602176634e-19  # meV/T
+NAMES = ["partition_function", "internal_energy", "free_energy", "entropy", "heat_capacity"]
+
+
+def _thermo_close(a, b, scale):
+    """Equal to 1e-12 of the scale (CLAUDE.md 5.6)."""
+    return np.abs(np.asarray(a) - np.asarray(b)).max() <= 1e-12 * scale
+
+
+def test_thermodynamics_is_a_named_tuple():
+    t = cft.thermodynamics(_ion(*CASES[0]), 10.0)
+    assert list(t._fields) == NAMES and type(t).__name__ == "Thermodynamics"
+    assert t.entropy is t[3] and all(np.shape(x) == () for x in t)
+
+
+@pytest.mark.parametrize("T", [0.5, 2.0, 10.0, 20.0])  # K
+def test_two_level_limit(T):
+    """Ce3+, B20 = 10 meV and 0.5 T: up to 20 K the ground doublet, split by the field,
+    is a two-level system; the next doublet is 60 meV up, its weight checked below and
+    allowed for in the tolerance. Schottky: S = ln(1 + e^-x) + x / (1 + e^x),
+    C = x^2 e^x / (1 + e^x)^2, U = E_0 + Delta / (1 + e^x), x = Delta / k_B T."""
+    ion = _ion("Ce", {(2, 0): 10.0}, (0.0, 0.0, 0.5))
+    E = ion.energies
+    delta, kT = E[1] - E[0], K_B * T
+    assert np.exp(-(E[2] - E[0]) / kT) < 1e-5  # the third state is out of the game
+    t = cft.thermodynamics(ion, T)
+    x = delta / kT
+    tolerance = 1e-12 + 10 * np.exp(-(E[2] - E[0]) / kT)  # the left-out states
+    assert abs(t.entropy - (np.log1p(np.exp(-x)) + x / (1 + np.exp(x)))) <= tolerance
+    assert abs(t.heat_capacity - x**2 * np.exp(x) / (1 + np.exp(x)) ** 2) <= tolerance
+    U = E[0] + delta / (1 + np.exp(x))
+    assert abs(t.internal_energy - U) <= tolerance * np.ptp(E)
+
+
+@pytest.mark.parametrize("B", [0.0, 0.5, 5.0])  # T
+@pytest.mark.parametrize("name", ["Ce", "Ho"])
+def test_free_ion_limit(name, B):
+    """The free ion in B along z: energies gJ muB B m, m = -J ... J (CONV-0006); Z, U, F,
+    S and C from those energies written out here, to 1e-12."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    E = gJ * MU_B * B * np.arange(-J, J + 1)  # meV
+    T = np.array([0.5, 5.0, 50.0, 500.0])
+    kT = K_B * T[:, None]
+    w = np.exp(-E / kT)
+    Z = w.sum(-1)
+    p = w / Z[:, None]
+    U = (p * E).sum(-1)
+    C = (p * (E - U[:, None]) ** 2).sum(-1) / (K_B * T) ** 2
+    t = cft.thermodynamics(ion, T)
+    assert np.allclose(t.partition_function, Z, rtol=1e-12, atol=0)
+    assert _thermo_close(t.internal_energy, U, max(np.ptp(E), 1.0))
+    assert _thermo_close(t.free_energy, -K_B * T * np.log(Z), max(np.ptp(E), 1.0) + K_B * T.max())
+    assert _thermo_close(t.entropy, (U + K_B * T * np.log(Z)) / (K_B * T), np.log(2 * J + 1))
+    assert _thermo_close(t.heat_capacity, C, 1.0)
+    if B == 0.0:
+        assert np.allclose(t.entropy, np.log(2 * J + 1), rtol=1e-12) and np.all(
+            t.heat_capacity == 0
+        )
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_entropy_from_the_ground_level_to_all_states(name, pars):
+    """S -> ln g of the ground level (CONV-0015) as T -> 0, -> ln(2J+1) as T -> inf, in k_B."""
+    ion = _ion(name, pars)
+    g = ion.get_degeneracies()[0][1]
+    S_cold, S_hot = cft.thermodynamics(ion, [1e-2, 1e9]).entropy
+    assert S_cold == pytest.approx(np.log(g), abs=1e-9)
+    assert S_hot == pytest.approx(np.log(2 * ion.ion_data.J + 1), abs=1e-9)
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_free_energy_is_U_minus_TS(name, pars, Bxyz):
+    t = cft.thermodynamics(_ion(name, pars, Bxyz), TEMPERATURES)
+    kT = K_B * np.asarray(TEMPERATURES)
+    assert _thermo_close(
+        t.free_energy, t.internal_energy - kT * t.entropy, np.abs(t.free_energy).max()
+    )
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_b00_moves_U_and_F_not_S_and_C(name, pars):
+    """CONV-0014: B00 shifts U and F by B00; S, C and the populations do not change."""
+    B00 = 2.5  # meV
+    t0 = cft.thermodynamics(_ion(name, pars), TEMPERATURES)
+    t1 = cft.thermodynamics(_ion(name, {**pars, (0, 0): B00}), TEMPERATURES)
+    assert np.allclose(t1.internal_energy - t0.internal_energy, B00, rtol=0, atol=1e-12)
+    assert np.allclose(t1.free_energy - t0.free_energy, B00, rtol=0, atol=1e-12)
+    assert np.allclose(t1.entropy, t0.entropy, rtol=0, atol=1e-12)
+    assert np.allclose(t1.heat_capacity, t0.heat_capacity, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_thermodynamics_equal_v1_at_minus_B(name, pars):
+    """3 fields as rows, 4 temperatures as rows: each of the five equals v1's at -B, to
+    config.rtol of its scale (v1 has its own k_B; P21 for the field)."""
+    t = cft.thermodynamics(_ion(name, pars, FIELDS), TEMPERATURES)
+    for k, B in enumerate(FIELDS):
+        old = v1.thermodynamics(_v1(name, pars, -np.asarray(B)), np.asarray(TEMPERATURES))
+        for name_, a, b in zip(NAMES, [x[k] for x in t], old):
+            scale = np.abs(b).max() if name_ != "partition_function" else 1.0
+            assert np.all(np.abs(a - b) <= cft.config.rtol * np.maximum(np.abs(b), scale)), name_
+
+
+def test_thermodynamics_finite_for_a_large_spread_at_low_temperature():
+    """Ho3+ with B20 = 10 meV, spread ~ 2 eV, at 0.1 K: U, F, S and C finite; Z leaves the
+    float range (it is exp(+10^5)), as the docstring says."""
+    ion = _ion("Ho", {(2, 0): 10.0})
+    t = cft.thermodynamics(ion, [0.1, 1.0, 300.0])
+    for x in t[1:]:
+        assert np.all(np.isfinite(x))
+    g = ion.get_degeneracies()[0][1]  # the singlet |0> for B20 > 0
+    assert t.entropy[0] == pytest.approx(np.log(g), abs=1e-12)
+    assert np.isinf(t.partition_function[0]) and np.isfinite(t.partition_function[2])
+
+
+def test_thermodynamics_shapes():
+    """[N] + [M] + (): ADR-0011, rule 4, for each of the five."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 10.0, ()),
+        (_ion(name, pars), [10.0], (1,)),
+        (_ion(name, pars), np.linspace(1, 300, 20), (20,)),
+        (_ion(name, pars, n_sets=50), 10.0, (50,)),
+        (_ion(name, pars, n_sets=50), np.linspace(1, 300, 20), (50, 20)),
+        (_ion(name, pars, np.zeros((30, 3))), np.linspace(1, 300, 20), (30, 20)),
+    ]
+    for ion, T, shape in cases:
+        assert all(np.shape(x) == shape for x in cft.thermodynamics(ion, T))
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0, np.nan, [[1.0]], []])
+def test_thermodynamics_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.thermodynamics(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.thermodynamics("Ce", 10.0)
+
+
+# --- magnetization (CONV-0006) ------------------------------------------------------------
+
+
+def _brillouin(J, x):
+    """B_J(x) = (2J+1)/2J coth((2J+1)x/2J) - 1/2J coth(x/2J), written out here."""
+    a, b = (2 * J + 1) / (2 * J), 1 / (2 * J)
+    return a / np.tanh(a * x) - b / np.tanh(b * x)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+@pytest.mark.parametrize("B", [0.1, 1.0, 10.0])  # T
+def test_conv_0006_free_ion_gives_the_brillouin_function(name, B):
+    """Free ion, B along z: M_z = +gJ J B_J(gJ muB J B / k_B T) along B, M_x = M_y = 0.
+
+    To 1e-12 against the sum over m of -gJ m p_m, the states m of energy gJ muB B m; to
+    1e-8 against the closed form of B_J, which loses digits to cancellation at small x."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([0.5, 2.0, 10.0, 100.0])
+    Mxyz = cft.magnetization(ion, T)
+    m = np.arange(-J, J + 1)
+    w = np.exp(-gJ * MU_B * B * m / (K_B * T[:, None]))
+    by_sum = -gJ * (m * w).sum(-1) / w.sum(-1)
+    assert np.allclose(Mxyz[:, 2], by_sum, rtol=1e-12, atol=0)
+    expected = gJ * J * _brillouin(J, gJ * MU_B * J * B / (K_B * T))
+    assert np.allclose(Mxyz[:, 2], expected, rtol=1e-8, atol=0)
+    assert np.all(np.abs(Mxyz[:, :2]) <= 1e-12 * gJ * J)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_conv_0006_magnetization_along_a_large_field(name, pars):
+    """At 1 K, M along B approaches gJ J (muB) as the field grows, and turns towards B."""
+    direction = np.array([0.3, -0.5, 1.0]) / np.linalg.norm([0.3, -0.5, 1.0])
+    fields = np.outer([10.0, 100.0, 1e3, 1e4, 1e5], direction)  # T; cubic Pr needs 1e5 T
+    M = cft.magnetization(_ion(name, pars, fields), 1.0)
+    target = cft.IonData(name).gJ * cft.IonData(name).J
+    along = M @ direction
+    deviation = np.abs(along - target) / target
+    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-4 and along[0] > 0
+    # Near saturation (from 1e3 T on here) the part across B falls as the crystal field
+    # over the Zeeman energy, tenfold per decade of field.
+    across = np.linalg.norm(M - np.outer(along, direction), axis=-1) / target
+    assert np.all(across[3:] < 0.2 * across[2:-1]) and across[-1] < 2e-3
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_magnetization_equals_minus_v1_at_minus_B(name, pars):
+    """3 fields as rows, 4 temperatures as rows: M = -(v1's at -B), to config.rtol of gJ J.
+
+    v1's moment is +gJ <J> and its Zeeman term has the other sign (AUDIT P21)."""
+    fields = [(0.0, 0.0, 0.1), (0.3, -0.5, 2.0), (5.0, 0.0, 0.0)]  # T
+    ion = _ion(name, pars, fields)
+    M = cft.magnetization(ion, TEMPERATURES)
+    scale = ion.ion_data.gJ * ion.ion_data.J
+    for k, B in enumerate(fields):
+        for j, T in enumerate(TEMPERATURES):
+            old = v1.magnetization(_v1(name, pars, (0.0, 0.0, 0.0)), T, -np.asarray(B))
+            assert np.abs(M[k, j] + np.array(old)).max() <= cft.config.rtol * scale
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0), (0.0, 4.0, 0.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_magnetization_is_minus_dF_dB(name, pars, Bxyz):
+    """muB M = -dF/dB by a central difference over 6 fields made with with_field (h = 1e-4 T)."""
+    ion = _ion(name, pars, Bxyz)
+    h = 1e-4  # T
+    steps = np.vstack([np.eye(3) * h, -np.eye(3) * h])
+    T = [2.0, 20.0]  # K
+    F = cft.thermodynamics(ion.with_field(np.asarray(Bxyz) + steps), T).free_energy  # (6, 2)
+    dF_dB = (F[:3] - F[3:]) / (2 * h)  # (3, 2): d/dB_b at each T, meV/T
+    M = cft.magnetization(ion, T)  # (2, 3)
+    scale = ion.ion_data.gJ * ion.ion_data.J
+    assert np.allclose(MU_B * M, -dF_dB.T, rtol=0, atol=1e-6 * MU_B * scale)
+
+
+def test_magnetization_shapes():
+    """[N] + [M] + (3,) (ADR-0011, rules 4 and 6)."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 10.0, (3,)),
+        (_ion(name, pars), [10.0], (1, 3)),
+        (_ion(name, pars, n_sets=50), np.linspace(1, 300, 20), (50, 20, 3)),
+        (_ion(name, pars, np.zeros((30, 3))), 10.0, (30, 3)),
+        (_ion(name, pars, np.zeros((30, 3))), np.linspace(1, 300, 20), (30, 20, 3)),
+    ]
+    for ion, T, shape in cases:
+        assert cft.magnetization(ion, T).shape == shape
+
+
+def test_magnetization_zero_at_zero_field():
+    """Time reversal: no moment at B = 0, for a Kramers and a non-Kramers ion."""
+    for name, pars in CASES:
+        M = cft.magnetization(_ion(name, pars), TEMPERATURES)
+        assert np.abs(M).max() <= 1e-12
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0, np.nan, [[1.0]], []])
+def test_magnetization_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.magnetization(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.magnetization("Ce", 10.0)
+
+
+# --- susceptibility (draft CONV-0016; CONV-0013 at B = 0) ---------------------------------
+
+TETRAGONAL = ("Yb", {(2, 0): 0.4, (4, 0): 0.02, (4, 4): 0.1, (6, 0): 1e-4, (6, 4): 2e-4})  # meV
+
+
+def _chi_close(a, b, rtol):
+    """Equal to rtol of the largest element of b (CLAUDE.md 5.6)."""
+    return np.abs(np.asarray(a) - np.asarray(b)).max() <= rtol * np.abs(b).max()
+
+
+def _chi_by_difference(ion, T, h=1e-4):
+    """dM_a/dB_b by a central difference over 6 fields made with with_field, h in T: (.., 3, 3)."""
+    steps = np.vstack([np.eye(3) * h, -np.eye(3) * h])
+    M = cft.magnetization(ion.with_field(ion.Bxyz + steps), T)  # (6,) + [M] + (3,)
+    return np.moveaxis((M[:3] - M[3:]) / (2 * h), 0, -1)  # [M] + (3 [moment], 3 [field])
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0016_at_zero_field_equals_v1(name, pars):
+    """B = 0: CONV-0013, equal to v1's susceptibility, to 1e-12 of the largest element."""
+    T = np.array([1.0, 5.0, 50.0, 300.0])
+    chi = cft.susceptibility(_ion(name, pars), T)
+    old = v1.susceptibility(_v1(name, pars, (0.0, 0.0, 0.0)), T)
+    assert chi.shape == (4, 3, 3) and _chi_close(chi, old, 1e-12)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+def test_conv_0016_free_ion_at_zero_field_is_curie(name):
+    """CONV-0013: chi = delta_ab gJ^2 muB J(J+1) / 3 k_B T for H_CEF = 0, B = 0."""
+    ion = _ion(name, {})
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([0.5, 5.0, 300.0])
+    curie = gJ**2 * MU_B * J * (J + 1) / (3 * K_B * T)
+    expected = curie[:, None, None] * np.eye(3)
+    assert _chi_close(cft.susceptibility(ion, T), expected, 1e-12)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0016_high_temperature_approaches_curie(name, pars):
+    """CONV-0013: Tr chi / 3 -> the free-ion Curie law as T grows; 1e-3 at 3000 K here."""
+    ion = _ion(name, pars)
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([30.0, 300.0, 3000.0])
+    powder = np.trace(cft.susceptibility(ion, T), axis1=-2, axis2=-1) / 3
+    curie = gJ**2 * MU_B * J * (J + 1) / (3 * K_B * T)
+    deviation = np.abs(powder / curie - 1)
+    assert np.all(np.diff(deviation) < 0) and deviation[-1] < 1e-3
+
+
+@pytest.mark.parametrize("B", [0.5, 2.0, 10.0])  # T
+@pytest.mark.parametrize("name", ["Ce", "Ho", "Yb"])
+def test_conv_0016_free_ion_in_a_field(name, B):
+    """H_CEF = 0, B along +z: chi_zz = dM_z/dB of the Brillouin magnetisation, and
+    chi_xx = chi_yy = M_z / B; the rest zero.
+
+    chi_zz to 1e-12 against gJ^2 muB Var(m) / k_B T (the states m commute with H) and to
+    1e-8 against the derivative of the closed form of B_J."""
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([0.5, 2.0, 10.0, 100.0])
+    chi = cft.susceptibility(ion, T)
+    m = np.arange(-J, J + 1)
+    w = np.exp(-gJ * MU_B * B * m / (K_B * T[:, None]))
+    p = w / w.sum(-1, keepdims=True)
+    variance = (p * (m - (p * m).sum(-1, keepdims=True)) ** 2).sum(-1)  # no cancellation
+    assert np.allclose(chi[:, 2, 2], gJ**2 * MU_B * variance / (K_B * T), rtol=1e-12, atol=0)
+    x = gJ * MU_B * J * B / (K_B * T)
+    a, b = (2 * J + 1) / (2 * J), 1 / (2 * J)
+    dB_J = -(a**2) / np.sinh(a * x) ** 2 + b**2 / np.sinh(b * x) ** 2
+    assert np.allclose(chi[:, 2, 2], gJ * J * dB_J * gJ * MU_B * J / (K_B * T), rtol=1e-8, atol=0)
+    M_z = cft.magnetization(ion, T)[:, 2]
+    assert np.allclose(chi[:, 0, 0], M_z / B, rtol=1e-12, atol=0)
+    assert np.allclose(chi[:, 1, 1], M_z / B, rtol=1e-12, atol=0)
+    off = chi[:, [0, 0, 1, 1, 2, 2], [1, 2, 0, 2, 0, 1]]
+    assert np.abs(off).max() <= 1e-12 * np.abs(chi).max()
+
+
+@pytest.mark.parametrize(
+    "Bxyz", [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.3, -0.5, 2.0), (3.0, 1.0, 0.0)]
+)
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0016_formula_equals_the_difference_of_magnetization(name, pars, Bxyz):
+    """chi = dM/dB: the formula and the central difference of magnetization (CONV-0006) with
+    with_field, h = 1e-4 T, agree to 1e-6 of the largest element, at B = 0 and in a field.
+
+    In a field the term -<J_a><J_b>/k_B T matters: without it the two disagree by far more
+    than the tolerance, so this checks the term (CONV-0016)."""
+    ion = _ion(name, pars, Bxyz)
+    T = np.array([1.0, 5.0, 50.0])
+    chi = cft.susceptibility(ion, T)
+    by_difference = _chi_by_difference(ion, T)
+    assert _chi_close(chi, by_difference, 1e-6)
+    if any(Bxyz):
+        gJ = ion.ion_data.gJ
+        mean_J = -cft.magnetization(ion, T) / gJ  # <J> = -M / gJ (CONV-0006)
+        term = gJ**2 * MU_B * mean_J[:, :, None] * mean_J[:, None, :] / (K_B * T[:, None, None])
+        assert not _chi_close(chi + term, by_difference, 1e-3)
+
+
+@pytest.mark.parametrize("Bxyz", FIELDS + [(5.0, 0.0, 0.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0016_symmetric_and_positive_semi_definite(name, pars, Bxyz):
+    chi = cft.susceptibility(_ion(name, pars, Bxyz), TEMPERATURES)
+    assert np.array_equal(chi, np.swapaxes(chi, -1, -2)) or _chi_close(
+        chi, np.swapaxes(chi, -1, -2), 1e-14
+    )
+    assert np.linalg.eigvalsh(chi).min() >= -1e-12 * np.abs(chi).max()
+
+
+@pytest.mark.parametrize(
+    ("name", "pars"), [CASES[0], CASES[3], ("Er", {(2, 0): -0.02, (4, 3): 3e-4})]
+)
+def test_conv_0016_unchanged_by_a_rotation_inside_a_level(name, pars):
+    """Kramers doublets at B = 0: a field of 1e-13 T along x, y or z leaves the levels
+    degenerate (CONV-0015) but turns the eigensolver's basis inside them; chi does not
+    change, to 1e-9 of its largest element."""
+    ion = _ion(name, pars)
+    T = np.array([1.0, 10.0])
+    chi = cft.susceptibility(ion, T)
+    turned = ion.with_field(1e-13 * np.eye(3))
+    assert [d for _, d in ion.get_degeneracies()] == [2] * (len(ion.energies) // 2)
+    for k in range(3):
+        assert [d for _, d in turned.get_degeneracies(index=k)] == [2] * (len(ion.energies) // 2)
+    # the bases differ, the level projectors don't
+    U, V = ion.eigenvectors, turned.eigenvectors
+    assert any(np.abs(V[k] - U).max() > 1e-3 for k in range(3))
+    assert _chi_close(cft.susceptibility(turned, T), np.broadcast_to(chi, (3, 2, 3, 3)), 1e-9)
+
+
+@pytest.mark.parametrize("Bz", [0.0, 1.0, 7.0])  # T, along the fourfold axis
+def test_conv_0016_tetragonal_field_along_the_fourfold_axis(Bz):
+    """B20, B40, B44, B60, B64 (D4h, z the fourfold axis), B along z: chi_xx = chi_yy and
+    chi_xy = chi_xz = chi_yz = 0."""
+    chi = cft.susceptibility(_ion(*TETRAGONAL, (0.0, 0.0, Bz)), TEMPERATURES)
+    scale = np.abs(chi).max()
+    assert np.abs(chi[:, 0, 0] - chi[:, 1, 1]).max() <= 1e-12 * scale
+    assert np.abs(chi[:, [0, 0, 1], [1, 2, 2]]).max() <= 1e-12 * scale
+
+
+def test_susceptibility_shapes():
+    """[N] + [M] + (3, 3) (ADR-0011, rules 4 and 6), as ADR-0011's table for Ho3+, smaller."""
+    name, pars = CASES[2]
+    T30 = np.linspace(2, 300, 30)
+    cases = [
+        (_ion(name, pars), 10.0, (3, 3)),
+        (_ion(name, pars), [10.0], (1, 3, 3)),
+        (_ion(name, pars, n_sets=50), T30, (50, 30, 3, 3)),
+        (_ion(name, pars, n_sets=5), 10.0, (5, 3, 3)),
+        (_ion(name, pars, np.zeros((30, 3))), 10.0, (30, 3, 3)),
+    ]
+    for ion, T, shape in cases:
+        assert cft.susceptibility(ion, T).shape == shape
+
+
+def test_susceptibility_rows_equal_single_calls():
+    """N fields and M temperatures as rows give what one field and one temperature give."""
+    ion = _ion(*CASES[2], FIELDS)
+    chi = cft.susceptibility(ion, TEMPERATURES)
+    for k, B in enumerate(FIELDS):
+        for j, T in enumerate(TEMPERATURES):
+            one = cft.susceptibility(_ion(*CASES[2], B), T)
+            assert _chi_close(chi[k, j], one, 1e-12)
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0, np.nan, [[1.0]], []])
+def test_susceptibility_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.susceptibility(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.susceptibility("Ce", 10.0)
+
+
+@pytest.mark.parametrize("name", ["Ce", "Ho"])
+def test_conv_0016_no_cancellation_deep_in_the_ground_state(name):
+    """Free ion at 10 T and 0.05 ... 0.5 K: chi_zz ~ e^-(Delta/k_B T), down to 1e-40 of its
+    Curie terms, still to 1e-9 of gJ^2 muB Var(m) / k_B T and positive. The Curie terms
+    n = m and the term in <J> are summed as one covariance; subtracted apart, they would
+    leave rounding of 1e-16 of <J_z>^2 / k_B T."""
+    B = 10.0  # T
+    ion = _ion(name, {}, (0.0, 0.0, B))
+    J, gJ = ion.ion_data.J, ion.ion_data.gJ
+    T = np.array([0.05, 0.1, 0.2, 0.5])
+    chi_zz = cft.susceptibility(ion, T)[:, 2, 2]
+    m = np.arange(-J, J + 1)
+    w = np.exp(-gJ * MU_B * B * (m + J) / (K_B * T[:, None]))  # from the ground state
+    p = w / w.sum(-1, keepdims=True)
+    variance = (p * (m - (p * m).sum(-1, keepdims=True)) ** 2).sum(-1)
+    assert variance[0] < 1e-40 * J**2
+    assert np.all(chi_zz > 0)
+    assert np.allclose(chi_zz, gJ**2 * MU_B * variance / (K_B * T), rtol=1e-9, atol=0)
+
+
+def test_thermal_rows_adds_the_axis_m_before_the_core():
+    """_Thermal.rows: [N] + core -> [N] + [1] + core with rows of temperature, else unchanged."""
+    from qespace_cft.observables import _thermal
+
+    ion = _ion(*CASES[0], n_sets=4)
+    x = np.zeros((4, 6, 6, 3, 3))  # [N] + a core of 4 axes
+    one = _thermal(ion, 10.0, "test")
+    rows = _thermal(ion, [1.0, 2.0], "test")
+    assert one.rows(x, core=4) is x
+    assert rows.rows(x, core=4).shape == (4, 1, 6, 6, 3, 3)
+    assert rows.rows(np.zeros(4), core=0).shape == (4, 1)
+    assert rows.rows(np.zeros((6, 3)), core=2).shape == (1, 6, 3)  # no axis N
+
+
+# --- the weights W_nm of CONV-0016: _pair_weights --------------------------------------------
+
+
+@pytest.mark.parametrize("x", [1e-5, 1e-2, 1.0, 50.0])  # the gap in units of k_B T
+def test_pair_weights_of_a_two_level_system(x):
+    """Ce3+ with B20 = -10 meV: the ground doublet |+-5/2> split by B along z by 5 gJ muB B,
+    the next state > 50 meV up at every field here. At 10 K its two states 0, 1 are a two-level system; their
+    van Vleck weight W_01 = W_10 = (p_0 - p_1) / Delta, written out here as
+    p_0 (1 - e^-x) / Delta, by its series for small x; W_00 = W_11 = 0 (in _fluctuation)."""
+    from qespace_cft.observables import _pair_weights, _thermal
+
+    T = 10.0  # K
+    kT = K_B * T
+    gJ = cft.IonData("Ce").gJ
+    B = x * kT / (5 * gJ * MU_B)  # T
+    ion = _ion("Ce", {(2, 0): -10.0}, (0.0, 0.0, B))
+    E = ion.energies
+    delta = E[1] - E[0]
+    assert delta == pytest.approx(x * kT, rel=1e-6) and E[2] - E[1] > 50.0
+    W = _pair_weights(ion, _thermal(ion, T, "test"))
+    w = np.exp(-(E - E[0]) / kT)
+    p = w / w.sum()
+    if x < 1e-3:
+        expected = p[0] / kT * (1 - x / 2 + x**2 / 6)  # (1 - e^-x) / x to x^3 ~ 1e-15
+    else:
+        expected = (p[0] - p[1]) / delta
+    assert W[0, 1] == pytest.approx(expected, rel=1e-12) and W[1, 0] == W[0, 1]
+    assert W[0, 0] == 0.0 and W[1, 1] == 0.0
+    if x <= 1e-2:  # continuous into the Curie weight as the gap closes
+        assert W[0, 1] == pytest.approx(p[0] / kT, rel=x)
+    if x == 50.0:  # far above k_B T: p_1 ~ e^-50, so W_01 = p_0 / Delta
+        assert W[0, 1] == pytest.approx(p[0] / delta, rel=1e-12)
+
+
+def test_pair_weights_curie_inside_a_level():
+    """Ce3+, B20 = -10 meV, B = 0: three Kramers doublets (CONV-0015). Inside each, W = p_n / k_B T
+    for n != m and 0 for n = m; between them the van Vleck weight; W symmetric."""
+    from qespace_cft.observables import _pair_weights, _thermal
+
+    T = np.array([5.0, 300.0])  # K, as rows
+    ion = _ion("Ce", {(2, 0): -10.0})
+    E = ion.energies
+    W = _pair_weights(ion, _thermal(ion, T, "test"))
+    assert W.shape == (2, 6, 6)
+    for j, kT in enumerate(K_B * T):
+        w = np.exp(-(E - E[0]) / kT)
+        p = w / w.sum()
+        for n in range(6):
+            for m in range(6):
+                if n == m:
+                    expected = 0.0
+                elif n // 2 == m // 2:  # one doublet
+                    expected = p[n] / kT
+                else:
+                    expected = (p[n] - p[m]) / (E[m] - E[n])
+                assert W[j, n, m] == pytest.approx(expected, rel=1e-12, abs=1e-300)
+        assert np.array_equal(W[j], W[j].T)

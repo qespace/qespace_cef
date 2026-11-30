@@ -158,7 +158,7 @@ def test_ion_messages_once_each(log_level, caplog):
     ],
 )
 def test_solve_message_counts_the_hamiltonians(log_level, caplog, values, Bxyz, built, solved):
-    """C3: 'solved N Hamiltonians, size n, in t s', whichever input has the rows."""
+    """C3: 'solved N Hamiltonians, size 2J+1, in t s', whichever input has the rows."""
     log_level("DEBUG")
     p = cft.CrystalFieldParameters([(2, 0)], values)
     cft.Ion(cft.IonData("Ce"), p, Bxyz).energies
@@ -266,3 +266,16 @@ def test_boltzmann_population_logs_once_per_call(log_level, caplog, n_sets, temp
     cft.boltzmann_population(ion, temperature)
     assert _messages(caplog, "observables") == [message]
     assert _ion_messages(caplog) == []  # the Ion was solved before: nothing again
+
+
+@pytest.mark.parametrize("observable", ["thermodynamics", "magnetization", "susceptibility"])
+def test_thermal_observables_log_once_per_call(log_level, caplog, observable):
+    """One line per call, as boltzmann_population's (ADR-0009); no time."""
+    ion = _ion(12)
+    ion.Jxyz
+    log_level("DEBUG")
+    getattr(cft, observable)(ion, np.ones(30))
+    assert _messages(caplog, "observables") == [
+        f"{observable}: 12 Hamiltonians, 30 rows; temperature 30 rows"
+    ]
+    assert _ion_messages(caplog) == []

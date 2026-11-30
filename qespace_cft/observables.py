@@ -9,14 +9,16 @@ axis M if any condition was given as rows, then the core axes. N and M are
 never paired, so a result holds N x M cores: its memory grows with both.
 """
 
+from typing import NamedTuple
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import constants as C
 from ._logging import get_logger
-from .ion import Ion
+from .ion import Ion, _level_index
 
-__all__ = ["boltzmann_population"]
+__all__ = ["boltzmann_population", "thermodynamics", "magnetization", "susceptibility"]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -110,25 +112,329 @@ def boltzmann_population(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64
     >>> p.shape, p.sum(axis=-1).round(12).tolist()
     ((2, 6), [1.0, 1.0])
     """
+    thermal = _thermal(ion, temperature, "boltzmann_population")
+    return thermal.p
+
+
+class _Thermal(NamedTuple):
+    """What every thermal observable needs, for one call (private)."""
+
+    E: np.ndarray  # [N] + [1] + (2J+1,), meV, ascending, the Ion's (CONV-0014)
+    dE: np.ndarray  # [N] + [1] + (2J+1,), E - E_0 >= 0, meV
+    kT: np.ndarray  # [M] + (1,), meV, so that it broadcasts against the states
+    z: np.ndarray  # [N] + [M], sum of exp(-dE/kT) >= 1
+    p: np.ndarray  # [N] + [M] + (2J+1,), the populations
+    M: int | None  # the rows of temperature, None for one value
+
+    def rows(self, x: np.ndarray, core: int) -> np.ndarray:
+        """An Ion array ``[N] + core`` as ``[N] + [1] + core`` if the call has rows M.
+
+        ``core`` is the number of core axes; the new axis of length 1 goes before
+        them, so the array broadcasts against ``[N] + [M] + ...`` (ADR-0011, rule 4).
+        """
+        return _with_rows(x, self.M, core)
+
+
+def _with_rows(x: np.ndarray, M: int | None, core: int) -> np.ndarray:
+    """x ``[N] + core`` (``core`` axes) as ``[N] + [1] + core`` if M is not None, else x."""
+    return x if M is None else np.expand_dims(x, axis=-core - 1)
+
+
+def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
+    """Check ion and temperature, compute the populations, log the call once (ADR-0009)."""
     if not isinstance(ion, Ion):
         raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
     arrays, M, read = _read_conditions(temperature=(temperature, ()))
     T = arrays["temperature"]
     if np.any(T <= 0):
         raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
-    E = ion.energies  # [N] + (n,), ascending
-    excitation = E - E[..., :1]  # [N] + (n,)
-    if M is not None:
-        excitation = excitation[..., np.newaxis, :]  # [N] + (1, n)
-        T = T[:, np.newaxis]  # (M, 1)
-    weights = np.exp(-excitation / (C.k_B * T))  # [N] + [M] + (n,)
+    E = _with_rows(ion.energies, M, core=1)  # [N] + [1] + (2J+1,), ascending
+    kT = C.k_B * T[..., np.newaxis]  # [M] + (1,), meV
+    dE = E - E[..., :1]  # >= 0: no exponential overflows, the ground state gives 1
+    weights = np.exp(-dE / kT)  # [N] + [M] + (2J+1,)
+    z = weights.sum(axis=-1)
     _log.debug(
-        "boltzmann_population: %s, %s; temperature %s",
+        "%s: %s, %s; temperature %s",
+        name,
         _axis_text(ion),
         "no rows" if M is None else f"{M} rows",
         read["temperature"],
     )
-    return weights / weights.sum(axis=-1, keepdims=True)
+    return _Thermal(E, dE, kT, z, weights / z[..., np.newaxis], M)
+
+
+class _Thermodynamics(NamedTuple):
+    """The result of ``thermodynamics``: five arrays of shape [N] + [M], per ion."""
+
+    partition_function: np.ndarray
+    internal_energy: np.ndarray
+    free_energy: np.ndarray
+    entropy: np.ndarray
+    heat_capacity: np.ndarray
+
+
+_Thermodynamics.__name__ = _Thermodynamics.__qualname__ = "Thermodynamics"
+
+
+def thermodynamics(ion: Ion, temperature: ArrayLike) -> _Thermodynamics:
+    r"""The thermodynamics of one ion at the Ion's field, as a named tuple (ADR-0012).
+
+    With the energies :math:`E_n` of the Ion (CONV-0014), :math:`E_0` the
+    lowest, and :math:`k_B T` in meV:
+
+    .. math::
+
+        Z = \sum_n e^{-E_n/k_B T}, \quad
+        U = \sum_n p_n E_n, \quad
+        F = -k_B T \ln Z, \quad
+        S = \frac{U - F}{k_B T}, \quad
+        C = \frac{\sum_n p_n (E_n - U)^2}{(k_B T)^2},
+
+    :math:`p_n` the populations of :func:`boltzmann_population`. They are
+    computed from the energies above the ground state,
+    :math:`z = \sum_n e^{-(E_n - E_0)/k_B T} \ge 1`, as
+    :math:`\ln Z = -E_0/k_B T + \ln z`, so U, F, S and C stay finite at
+    any temperature. U and F are measured from the zero of CONV-0014 and
+    move with ``B00``; S and C do not depend on it. C is the magnetic heat
+    capacity at constant field.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    Thermodynamics
+        A named tuple of five arrays of shape [N] + [M] (core ``()``), per
+        ion, in the units of CONV-0003:
+
+        - ``partition_function``: Z, dimensionless. ``exp(-E_0/k_B T) z``
+          leaves the float range for a large spread at low T, ``inf`` (or 0,
+          for ``E_0 > 0``); the other four never do.
+        - ``internal_energy``: U in meV.
+        - ``free_energy``: F in meV.
+        - ``entropy``: S in k_B.
+        - ``heat_capacity``: C in k_B.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion, six states at zero field: S = ln 6.
+
+    >>> import numpy as np
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> t = cft.thermodynamics(ion, [2.0, 300.0])
+    >>> t.entropy.shape, bool(np.allclose(t.entropy, np.log(6)))
+    ((2,), True)
+    """
+    thermal = _thermal(ion, temperature, "thermodynamics")
+    E0, dE, kT, z, p = thermal.E[..., 0], thermal.dE, thermal.kT, thermal.z, thermal.p
+    kT = kT[..., 0]  # [M]
+    mean = np.sum(p * dE, axis=-1)  # U - E_0, [N] + [M]
+    variance = np.sum(p * (dE - mean[..., np.newaxis]) ** 2, axis=-1)  # about the mean
+    ln_z = np.log(z)
+    with np.errstate(over="ignore", under="ignore"):
+        Z = z * np.exp(-E0 / kT)  # may leave the float range; U, F, S and C don't use it
+    return _Thermodynamics(
+        partition_function=Z,
+        internal_energy=E0 + mean,
+        free_energy=E0 - kT * ln_z,
+        entropy=mean / kT + ln_z,
+        heat_capacity=variance / kT**2,
+    )
+
+
+def magnetization(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The thermal moment of one ion at the Ion's field, in μB (CONV-0006).
+
+    .. math:: \vec{M} = \sum_n p_n \vec{\mu}_n = -g_J \sum_n p_n \langle n|\hat{\vec{J}}|n\rangle,
+
+    the moments of ``ion.magnetic_moment`` weighted by the populations of
+    :func:`boltzmann_population`. States of one level have one population,
+    so the sum doesn't depend on the basis inside a level. Along the field
+    for a free ion; xyz in the local frame of the J operators (CONV-0004).
+    The thermodynamic identity :math:`\mu_B \vec{M} = -\partial F/\partial \vec{B}`
+    holds, F of :func:`thermodynamics` in meV.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (3,)
+        :math:`(M_x, M_y, M_z)` in μB per ion.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion in a large field along z, at 1 K: the moment along
+    the field, close to gJ J = 15/7 μB.
+
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []), (0, 0, 50))
+    >>> cft.magnetization(ion, 1.0).round(6).tolist()
+    [0.0, 0.0, 2.142857]
+    """
+    thermal = _thermal(ion, temperature, "magnetization")
+    moment = thermal.rows(ion.magnetic_moment, core=2)  # [N] + [1] + (2J+1, 3)
+    return np.einsum("...n,...na->...a", thermal.p, moment)
+
+
+def susceptibility(ion: Ion, temperature: ArrayLike) -> NDArray[np.float64]:
+    r"""The single-ion susceptibility at the Ion's field, in μB/T (draft CONV-0016).
+
+    The isothermal, differential response :math:`\chi_{\alpha\beta} =
+    \partial M_\alpha / \partial B_\beta` at the field of each Hamiltonian:
+
+    .. math::
+
+        \chi_{\alpha\beta} = g_J^2 \mu_B^2 \Big[ \sum_{n,m} W_{nm}\,
+            \mathrm{Re}\,\langle n|\hat{J}_\alpha|m\rangle\langle m|\hat{J}_\beta|n\rangle
+            - \frac{\langle J_\alpha\rangle \langle J_\beta\rangle}{k_B T} \Big],
+        \qquad
+        W_{nm} = \begin{cases}
+            p_n / k_B T & E_m = E_n \\
+            (p_n - p_m) / (E_m - E_n) & E_m \ne E_n
+        \end{cases}
+
+    with :math:`\langle J_\alpha\rangle = \sum_n p_n \langle n|\hat{J}_\alpha|n\rangle`,
+    the populations of :func:`boltzmann_population`, both sums over all
+    2J+1 states, and :math:`E_m = E_n` for two states of one level of
+    CONV-0015. The van Vleck weight is evaluated as
+    :math:`p_n (1 - e^{-(E_m - E_n)/k_B T}) / (E_m - E_n)` on the pairs
+    :math:`E_m > E_n`, with ``expm1``, and mirrored. The Curie terms of
+    n = m and the term in :math:`\langle J\rangle` are summed together, as
+    the same sum :math:`\sum_n p_n (J_{\alpha,nn} - \langle J_\alpha\rangle)
+    (J_{\beta,nn} - \langle J_\beta\rangle) / k_B T` (the populations sum to
+    1), so they don't cancel at low T in a field. At B = 0,
+    :math:`\langle J\rangle = 0` and this is CONV-0013's. It is dM/dB,
+    not M/B. CONV-0016 is a draft: its term in :math:`\langle J\rangle` is
+    still to be checked against Jensen and Mackintosh, Eq. (2.1.18).
+
+    Along a unit vector n, ``n @ chi @ n``; the powder average
+    ``np.trace(chi, axis1=-2, axis2=-1) / 3``.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (3, 3)
+        :math:`\chi_{\alpha\beta}` in μB/T per ion, α the component of the
+        moment and β that of the field, in the local frame (CONV-0004);
+        real and symmetric. Its weights take N x M x (2J+1)^2 floats: 10^4
+        Hamiltonians of Ho3+ at 10^2 temperatures, 230 MB.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion at zero field obeys Curie's law,
+    :math:`\chi = g_J^2 \mu_B J(J+1) / 3 k_B T`, 0.1439 μB/T at 10 K:
+
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> chi = cft.susceptibility(ion, 10.0)
+    >>> chi.shape, round(float(chi[2, 2]), 4), float(chi[0, 1])
+    ((3, 3), 0.1439, 0.0)
+    """
+    thermal = _thermal(ion, temperature, "susceptibility")
+    W = _pair_weights(ion, thermal)  # [N] + [M] + (2J+1, 2J+1)
+    products = _pair_products(ion)  # [N] + (2J+1, 2J+1, 3, 3)
+    # optimize=True contracts by BLAS: 5x faster than einsum's own loop, 1.5x slower than matmul.
+    chi = np.einsum("...nm,...nmab->...ab", W, thermal.rows(products, core=4), optimize=True)
+    chi += _fluctuation(ion, thermal)  # [N] + [M] + (3, 3)
+    return ion.ion_data.gJ**2 * C.mu_B * chi
+
+
+def _pair_weights(ion: Ion, thermal: _Thermal) -> np.ndarray:
+    r"""The weights :math:`W_{nm}` of CONV-0016, shape [N] + [M] + (2J+1, 2J+1), in 1/meV.
+
+    Curie :math:`p_n / k_B T` for two states n != m of one level (CONV-0015,
+    :func:`~qespace_cft.ion._level_index`); van Vleck
+    :math:`(p_n - p_m) / (E_m - E_n)` for states of different levels, as
+    :math:`p_n (1 - e^{-(E_m - E_n)/k_B T}) / (E_m - E_n)` on the pairs
+    :math:`E_m > E_n` with ``expm1`` and mirrored, so it neither cancels near
+    a degeneracy nor overflows. Zero for n = m: those Curie terms are in
+    :func:`_fluctuation`.
+    """
+    level = _level_index(ion.energies)  # [N] + (2J+1,)
+    same = level[..., :, np.newaxis] == level[..., np.newaxis, :]  # [N] + (2J+1, 2J+1)
+    jumps = ion.excitation_energies  # [N] + (2J+1, 2J+1), [n, m] = E_m - E_n
+    up = (jumps > 0) & ~same  # the van Vleck pairs E_m > E_n; their mirrors are E_m < E_n
+    curie = same & ~np.eye(same.shape[-1], dtype=bool)
+    curie, jumps, up = (thermal.rows(a, core=2) for a in (curie, jumps, up))
+    kT = thermal.kT[..., np.newaxis]  # [M] + (1, 1), meV
+    p_n = thermal.p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
+    jumps_up = np.where(up, jumps, 1.0)  # > 0 where used: expm1 of a negative number
+    w_up = np.where(up, p_n * -np.expm1(-jumps_up / kT) / jumps_up, 0.0)
+    return np.where(curie, p_n / kT, 0.0) + w_up + np.swapaxes(w_up, -1, -2)
+
+
+def _pair_products(ion: Ion) -> np.ndarray:
+    r""":math:`\mathrm{Re}\,\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle` of CONV-0016.
+
+    Shape [N] + (2J+1, 2J+1, 3, 3), the pair (n, m) first and the 3x3 matrix
+    last (ADR-0011, rule 6), from ``ion.Jxyz``: for Hermitian J_β,
+    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`.
+    """
+    J = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
+    return np.einsum("...anm,...bnm->...nmab", J, J.conj()).real
+
+
+def _fluctuation(ion: Ion, thermal: _Thermal) -> np.ndarray:
+    r"""The Curie terms n = m of CONV-0016 and its term in :math:`\langle J\rangle`, as one sum.
+
+    .. math:: \sum_n p_n (J_{\alpha,nn} - \langle J_\alpha\rangle)
+              (J_{\beta,nn} - \langle J_\beta\rangle) / k_B T
+              = \sum_n p_n J_{\alpha,nn} J_{\beta,nn} / k_B T
+              - \langle J_\alpha\rangle \langle J_\beta\rangle / k_B T,
+
+    equal because the populations sum to 1; summed this way the two terms
+    don't cancel deep in the ground state in a field. Shape [N] + [M] + (3, 3),
+    in 1/meV; :math:`\langle J\rangle = 0` at B = 0.
+    """
+    diagonal = np.diagonal(ion.Jxyz, axis1=-2, axis2=-1).real  # [N] + (3, 2J+1)
+    diagonal = thermal.rows(diagonal, core=2)
+    mean_J = np.einsum("...n,...an->...a", thermal.p, diagonal)  # [N] + [M] + (3,)
+    deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, 2J+1)
+    kT = thermal.kT[..., np.newaxis]  # [M] + (1, 1), meV
+    return np.einsum("...n,...an,...bn->...ab", thermal.p, deviation, deviation) / kT
 
 
 def _axis_text(ion: Ion) -> str:

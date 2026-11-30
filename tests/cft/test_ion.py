@@ -43,9 +43,9 @@ def _table(pars):
     columns = [np.ravel(v) for v in pars.values()]
     if all(c.size == 1 for c in columns):
         return cft.CrystalFieldParameters(indices, [float(c[0]) for c in columns])
-    n = max(c.size for c in columns)
+    n_sets = max(c.size for c in columns)
     return cft.CrystalFieldParameters(
-        indices, np.column_stack([np.broadcast_to(c, (n,)) for c in columns])
+        indices, np.column_stack([np.broadcast_to(c, (n_sets,)) for c in columns])
     )
 
 
@@ -75,9 +75,9 @@ def test_hamiltonian_equals_v1(name, pars):
     assert np.allclose(H, H.conj().T, rtol=0, atol=1e-14 * np.abs(H).max())
 
 
-def _sets(name, pars, n=4):
-    """n sets: the parameters of one case scaled by 0.5 ... 1.5, one row each."""
-    scale = np.linspace(0.5, 1.5, n)
+def _sets(name, pars, n_sets=4):
+    """n_sets sets: the parameters of one case scaled by 0.5 ... 1.5, one row each."""
+    scale = np.linspace(0.5, 1.5, n_sets)
     return {lm: v * scale for lm, v in pars.items()}, [
         {lm: v * f for lm, v in pars.items()} for f in scale
     ]
@@ -88,9 +88,9 @@ def test_n_sets_equal_v1_and_a_loop(name, pars):
     """N = 4 sets: H, energies and level projectors of each set equal v1's and the single-set Ion's."""
     table, singles = _sets(name, pars)
     ion = _ion(name, table)
-    n = int(2 * ion.ion_data.J + 1)
-    assert ion.hamiltonian.shape == (4, n, n) and ion.energies.shape == (4, n)
-    assert ion.eigenvectors.shape == (4, n, n) and ion.Jxyz.shape == (4, 3, n, n)
+    dim = int(2 * ion.ion_data.J + 1)
+    assert ion.hamiltonian.shape == (4, dim, dim) and ion.energies.shape == (4, dim)
+    assert ion.eigenvectors.shape == (4, dim, dim) and ion.Jxyz.shape == (4, 3, dim, dim)
     for k, single in enumerate(singles):
         one, old = _ion(name, single), _v1(name, single)
         H_one = (
@@ -203,20 +203,22 @@ def test_index_required_for_an_axis_of_one(values, Bxyz):
 # --- rows describe themselves (C1, draft ADR-0010) ------------------------------------
 
 
-def _set_rows_and_field_rows(n=4):
-    """Two kinds of Ce3+ Ion whose rows coincide: n parameter sets in one field, one set in n fields.
+def _set_rows_and_field_rows(n_rows=4):
+    """Two kinds of Ce3+ Ion whose rows coincide: n_rows parameter sets in one field, one set in
+    n_rows fields.
 
     Row k: the parameters of CASES[1] scaled by 0.5 ... 1.5, in the field FIELDS[2]. Returns
-    the rows (n, K) in meV, the field, the Ion of n sets and the n Ions of n fields (one per set).
+    the rows (n_rows, K) in meV, the field, the Ion of n_rows sets and the n_rows Ions of n_rows
+    fields (one per set).
     """
-    _, singles = _sets(*CASES[1], n=n)
+    _, singles = _sets(*CASES[1], n_sets=n_rows)
     indices = list(CASES[1][1])
     rows = np.array([[single[lm] for lm in indices] for single in singles])
     field = FIELDS[2]
     by_sets = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows), field)
     by_fields = [
-        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows[k]), [field] * n)
-        for k in range(n)
+        cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters(indices, rows[k]), [field] * n_rows)
+        for k in range(n_rows)
     ]
     return rows, field, by_sets, by_fields
 
@@ -266,6 +268,62 @@ def test_summary_of_a_row_prints_its_values_and_field():
         head = text.splitlines()[:2]
         assert head == [f"Parameter values in meV: {inputs}", "Field in T: (0.3, -0.5, 2.0)"]
         assert text == by_fields[k].summary(index=k)
+
+
+# --- with_field (ADR-0010) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("Bxyz", [(0.3, -0.5, 2.0), FIELDS, [(0.0, 0.0, 1.0)]])
+@pytest.mark.parametrize(("name", "pars"), CASES[:3])
+def test_with_field_equals_a_new_ion_bit_for_bit(name, pars, Bxyz):
+    """with_field(B) equals Ion(ion_data, parameters, B) to the last bit; the old Ion unchanged."""
+    ion = _ion(name, pars)
+    H_before, E_before = ion.hamiltonian.copy(), ion.energies.copy()
+    new = ion.with_field(Bxyz)
+    ref = cft.Ion(ion.ion_data, ion.parameters, Bxyz)
+    assert new is not ion and new.ion_data is ion.ion_data and new.parameters is ion.parameters
+    for a in ("hamiltonian", "energies", "eigenvectors", "Jxyz", "Bxyz", "values"):
+        assert np.array_equal(getattr(new, a), getattr(ref, a)), a
+    assert repr(new) == repr(ref)
+    assert ion.Bxyz.tolist() == [0.0, 0.0, 0.0]
+    assert np.array_equal(ion.hamiltonian, H_before) and np.array_equal(ion.energies, E_before)
+
+
+@pytest.mark.parametrize(
+    "Bxyz", [np.zeros((3, 3)), np.zeros((4, 3)), [1.0, 0.0], np.zeros((0, 3)), [0.0, np.nan, 0.0]]
+)
+def test_with_field_checks_as_the_constructor(Bxyz):
+    """Rows of both sets and fields raise, as do bad fields, as in the constructor."""
+    ion = _ion("Ce", _sets(*CASES[0])[0])  # 4 sets
+    with pytest.raises(ValueError) as from_with_field:
+        ion.with_field(Bxyz)
+    with pytest.raises(ValueError) as from_constructor:
+        cft.Ion(ion.ion_data, ion.parameters, Bxyz)
+    assert str(from_with_field.value) == str(from_constructor.value)
+
+
+def test_with_field_of_n_sets_in_one_field():
+    table, _ = _sets(*CASES[0])
+    new = _ion("Ce", table).with_field((0.0, 0.0, 1.0))
+    assert new.energies.shape == (4, 6) and new.Bxyz.shape == (4, 3)
+    assert repr(new) == "Ion(IonData('Ce'), 4 parameter sets)"
+
+
+def test_with_field_shares_the_stack_of_stevens_operators():
+    """The new Ion uses the one stack of its indices (ADR-0010).
+
+    Reads the private cache: the sharing has no public trace.
+    """
+    indices = [(6, -2), (4, -1)]  # used by no other test, so the stack is new here
+    ion = cft.Ion(cft.IonData("Dy"), cft.CrystalFieldParameters(indices, [1e-5, 1e-3]))
+    ion.hamiltonian
+    ops = cft.StevensOperators(ion.ion_data.J)
+    stack = ops._stacks[tuple(indices)]
+    ion.with_field(FIELDS).hamiltonian
+    assert (
+        ops._stacks[tuple(indices)] is stack
+        and len([k for k in ops._stacks if k == tuple(indices)]) == 1
+    )
 
 
 def test_field_is_a_read_only_copy():
@@ -678,3 +736,51 @@ def test_summary_in_a_field_equals_v1():
     theirs = _printed_basis(old.summary(precision=12), labels)
     for a, b in zip(mine, theirs):
         assert np.allclose(a, b, rtol=0, atol=1e-9)
+
+
+# --- the levels of CONV-0015 in one place: _level_index ------------------------------------
+
+
+def test_level_index_equals_levels_and_get_degeneracies():
+    """_level_index, the private grouping every level-based result uses, for N = 4 fields:
+    each row has the levels of _levels and of get_degeneracies (CONV-0015)."""
+    from qespace_cft.ion import _level_index, _levels
+
+    for name, pars in CASES:
+        ion = _ion(name, pars, FIELDS)
+        level = _level_index(ion.energies)
+        assert level.shape == ion.energies.shape and level.dtype == np.int64
+        for k in range(len(FIELDS)):
+            slices = _levels(ion.energies[k])
+            assert [s.stop - s.start for s in slices] == [
+                d for _, d in ion.get_degeneracies(index=k)
+            ]
+            for j, s in enumerate(slices):
+                assert np.all(level[k, s] == j)
+
+
+@pytest.mark.parametrize(("gap", "levels"), [(0.5, 3), (2.0, 5), (6.0, 6)])  # tolerances
+def test_level_index_near_the_tolerance(gap, levels):
+    """Ce3+, B20 = 1 meV: three doublets |+-5/2>, |+-3/2>, |+-1/2>, split by a field along z
+    by gap, 3/5 gap and 1/5 gap times config.rtol * spread; a doublet is two levels where its
+    splitting exceeds the tolerance: 3, 5 or 6 levels, the field-free row 3."""
+    from qespace_cft.ion import _level_index
+
+    ion = _ion("Ce", {(2, 0): 1.0})
+    spread = np.ptp(ion.energies)  # 18 meV, > E_floor
+    tolerance = cft.config.rtol * spread
+    # the splitting of the ground doublet |+-5/2> is gJ muB B (2 * 5/2) = 5 gJ muB B
+    B = gap * tolerance / (5 * ion.ion_data.gJ * MU_B)  # T
+    split = ion.with_field([(0.0, 0.0, B), (0.0, 0.0, 0.0)])
+    level = _level_index(split.energies)
+    assert level[0, -1] + 1 == levels and level[1, -1] + 1 == 3
+    assert len(split.get_degeneracies(index=0)) == levels
+
+
+def test_level_index_reads_the_tolerance_at_call_time(monkeypatch):
+    from qespace_cft.ion import _level_index
+
+    E = np.array([0.0, 1e-6, 1.0, 2.0])  # meV
+    assert _level_index(E).tolist() == [0, 1, 2, 3]
+    monkeypatch.setattr(cft.config, "rtol", 1e-5)
+    assert _level_index(E).tolist() == [0, 0, 1, 2]

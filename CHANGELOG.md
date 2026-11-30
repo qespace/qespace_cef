@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- `qespace_cft` gets `Ion.with_field(Bxyz)` and the thermal observables,
+  each at the `Ion`'s field (drafts ADR-0010 to ADR-0013):
+  `thermodynamics(ion, temperature)`, a named tuple of
+  `partition_function`, `internal_energy`, `free_energy`, `entropy` and
+  `heat_capacity`; `magnetization(ion, temperature)`, core `(3,)`; and
+  `susceptibility(ion, temperature)`, dM/dB in a field as the draft
+  CONV-0016 defines it, core `(3, 3)`. Thermodynamics equals v1's at −B,
+  the magnetization minus v1's at −B (AUDIT P21), the susceptibility v1's
+  at B = 0, where v1 has one.
 - `qespace_cft` follows the drafts ADR-0010 to ADR-0013 (v2 unreleased):
   `CrystalFieldParameters(indices, values, ...)` is a table of parameter
   sets, `values` one set `(K,)` or N sets `(N, K)`, with

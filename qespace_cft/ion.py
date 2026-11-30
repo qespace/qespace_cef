@@ -22,6 +22,28 @@ def _read_only(array: np.ndarray) -> np.ndarray:
     return array
 
 
+def _checked_field(Bxyz: ArrayLike, values: np.ndarray) -> np.ndarray:
+    """The field as a read-only float copy, (3,) or (N, 3), checked against the values.
+
+    ValueError if it is not (3,) or (N, 3), has no rows, is not finite, or has
+    rows while the values ``(K,)`` or ``(N, K)`` have rows too (ADR-0010).
+    """
+    B = np.array(Bxyz, dtype=float)
+    if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
+        raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
+    if B.shape[0] == 0:
+        raise ValueError("Bxyz has no rows, shape (0, 3): give (3,) or (N, 3), N >= 1.")
+    if not np.all(np.isfinite(B)):
+        raise ValueError("Bxyz must be finite.")
+    if values.ndim == 2 and B.ndim == 2:
+        raise ValueError(
+            "At most one of the parameter values and the field may have rows: "
+            f"values {values.shape}, Bxyz {B.shape}. Build one Ion per field."
+        )
+    B.flags.writeable = False
+    return B
+
+
 class Ion:
     r"""A rare-earth ion in its crystal field and a magnetic field (ADR-0010).
 
@@ -113,21 +135,9 @@ class Ion:
             raise TypeError(
                 f"parameters must be a CrystalFieldParameters, got {type(parameters).__name__}."
             )
-        B = np.array(Bxyz, dtype=float)
-        if B.shape != (3,) and (B.ndim != 2 or B.shape[1] != 3):
-            raise ValueError(f"Bxyz must be (3,) or (N, 3), in T; got shape {B.shape}.")
-        if B.shape[0] == 0:
-            raise ValueError("Bxyz has no rows, shape (0, 3): give (3,) or (N, 3), N >= 1.")
-        if not np.all(np.isfinite(B)):
-            raise ValueError("Bxyz must be finite.")
+        B = _checked_field(Bxyz, parameters.values)
         value_rows, field_rows = parameters.values.ndim == 2, B.ndim == 2
-        if value_rows and field_rows:
-            raise ValueError(
-                "At most one of the parameter values and the field may have rows: "
-                f"values {parameters.values.shape}, Bxyz {B.shape}. Build one Ion per field."
-            )
         axis = parameters.values.shape[:1] if value_rows else B.shape[:1] if field_rows else ()
-        B.flags.writeable = False
         values = parameters.values
         rows = "parameter sets" if value_rows else "fields" if field_rows else None
         # The input given once repeated along N, as a read-only view (no copy).
@@ -155,6 +165,41 @@ class Ion:
             return f"Ion({self.ion_data!r}, {self._axis[0]} {self._rows})"
         return f"Ion({self.ion_data!r}, {self.parameters!r}, Bxyz={_floats(self.Bxyz)})"
 
+    def with_field(self, Bxyz: ArrayLike) -> "Ion":
+        """A new ``Ion`` of the same ``ion_data`` and ``parameters`` in the field ``Bxyz``.
+
+        The field is checked as the constructor's (ADR-0010): ``(3,)`` or
+        ``(N, 3)`` in T, finite, with rows only if the parameter values have
+        none. This ``Ion`` is unchanged; the new one shares its inputs and
+        the operators of ``StevensOperators``, and computes its own
+        eigensystem on first access.
+
+        Parameters
+        ----------
+        Bxyz : array_like of float, shape (3,) or (N, 3)
+            The field B in T, in the local frame of the J operators
+            (CONV-0004).
+
+        Returns
+        -------
+        Ion
+            Equal to ``Ion(self.ion_data, self.parameters, Bxyz)``.
+
+        Raises
+        ------
+        ValueError
+            As the constructor, for a bad field or rows of both values and
+            field.
+
+        Examples
+        --------
+        >>> import qespace_cft as cft
+        >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [1.0]))
+        >>> ion.with_field([[0, 0, 1], [0, 0, 2]])
+        Ion(IonData('Ce'), 2 fields)
+        """
+        return Ion(self.ion_data, self.parameters, Bxyz)
+
     def _cached(self, name, build):
         if name not in self._cache:
             self._cache[name] = build()
@@ -172,13 +217,15 @@ class Ion:
 
     def _build_hamiltonian(self) -> NDArray[np.complex128]:
         J = self.ion_data.J
-        n = int(2 * J + 1)
+        dim = int(2 * J + 1)
         # The crystal-field part, once: one BLAS product of the values (K,) or (N, K)
         # with the operators of the indices, stacked once per J (StevensOperators).
-        stack = StevensOperators(J).stack(self.parameters.indices).reshape(-1, n * n)  # (K, n^2)
+        stack = (
+            StevensOperators(J).stack(self.parameters.indices).reshape(-1, dim * dim)
+        )  # (K, (2J+1)^2)
         values = self.parameters.values
         H_cef = values @ stack.real + 1j * (values @ stack.imag)
-        H_cef = H_cef.reshape(values.shape[:-1] + (n, n))
+        H_cef = H_cef.reshape(values.shape[:-1] + (dim, dim))
         # The Zeeman term +gJ muB J.B (CONV-0006), for each field; one of the two has rows.
         zeeman = (
             self.ion_data.gJ * C.mu_B * np.einsum("...a,aij->...ij", self._field, self._J_free())
@@ -193,16 +240,16 @@ class Ion:
 
     def _solve(self) -> tuple[np.ndarray, np.ndarray]:
         H = self.hamiltonian
-        n = H.shape[-1]
+        dim = H.shape[-1]
         # Solve H minus its mean and add the mean back: the eigensolver's error
         # scales with the spread of the energies, not with a shift (CONV-0015).
         start = time.perf_counter()
-        mean = np.trace(H, axis1=-2, axis2=-1).real / n
-        values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(n))
+        mean = np.trace(H, axis1=-2, axis2=-1).real / dim
+        values, vectors = np.linalg.eigh(H - mean[..., np.newaxis, np.newaxis] * np.eye(dim))
         _log.debug(
             "solved %s, size %d, in %.3g s",
             _axis_text(self._axis, "Hamiltonians"),
-            n,
+            dim,
             time.perf_counter() - start,
         )
         return _read_only(values + mean[..., np.newaxis]), _read_only(vectors)
@@ -490,9 +537,22 @@ def _axis_text(axis: tuple, what: str = "Hamiltonians") -> str:
     return "one Hamiltonian" if axis == () else f"{axis[0]} {what}"
 
 
-def _levels(energies: np.ndarray) -> list[slice]:
-    """The levels of CONV-0015 as slices of the ascending energies of one point."""
+def _level_index(energies: np.ndarray) -> np.ndarray:
+    """The level of each state by CONV-0015, ints 0, 1, ... of shape [N] + (2J+1,).
+
+    For ascending energies ``[N] + (2J+1,)`` of each Hamiltonian, a new level
+    starts where the gap to the state below exceeds
+    ``config.rtol * max(E_max - E_min, config.E_floor)``, read at call time.
+    """
     E = np.asarray(energies, dtype=float)
-    tolerance = config.rtol * max(float(E[-1] - E[0]), config.E_floor)
-    bounds = [0, *(np.flatnonzero(np.diff(E) > tolerance) + 1).tolist(), E.size]
+    tolerance = config.rtol * np.maximum(E[..., -1] - E[..., 0], config.E_floor)  # [N]
+    starts = np.diff(E, axis=-1) > tolerance[..., np.newaxis]  # [N] + (2J,)
+    first = np.zeros(starts.shape[:-1] + (1,), dtype=np.int64)
+    return np.concatenate([first, np.cumsum(starts, axis=-1, dtype=np.int64)], axis=-1)
+
+
+def _levels(energies: np.ndarray) -> list[slice]:
+    """The levels of CONV-0015 as slices of the ascending energies of one Hamiltonian."""
+    level = _level_index(energies)
+    bounds = [0, *(np.flatnonzero(np.diff(level)) + 1).tolist(), level.size]
     return [slice(start, stop) for start, stop in zip(bounds[:-1], bounds[1:])]
