@@ -15,11 +15,14 @@ dependencies = [
 ]
 
 [dependency-groups]
+crosscheck = [
+    "pycrystalfield",
+    "pyyaml>=6.0.4",
+]
 dev = [
     "furo>=2025.12.19",
     "matplotlib>=3.11.2",
     "nox>=2026.10.20",
-    "pycrystalfield",
     "pytest>=9.0.2",
     "ruff>=0.17.6",
     "sphinx>=9.1.0",
@@ -39,7 +42,7 @@ module-root = ""
 module-name = ["qespace_cef", "qespace_cft"]
 
 [tool.uv.sources]
-pycrystalfield = { git = "https://github.com/asche1/PyCrystalField", rev = "de5abbf" }
+pycrystalfield = { git = "https://github.com/asche1/PyCrystalField", rev = "de5abbfbb70e53c60dd758c4ee1a3246663c8460" }
 
 [tool.ruff]
 line-length = 100
@@ -58,6 +61,9 @@ select = ["E4", "E7", "E9", "F", "I"]
 testpaths = ["tests"]
 # Lets the tests import the reference implementations in tests/reference.
 pythonpath = ["tests"]
-markers = ["perf: performance stubs, skipped by default (run with -m perf -s)"]
+markers = [
+    "perf: performance stubs, skipped by default (run with -m perf -s)", 
+    "crosscheck: comparisons with PyCrystalField (run with -m crosscheck)"
+    ]
 # importlib: test files of the same name in tests/ and tests/cft/ do not collide.
-addopts = "-m 'not perf' --import-mode=importlib"
+addopts = "-m 'not perf and not crosscheck' --import-mode=importlib"
