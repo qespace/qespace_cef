@@ -1,7 +1,5 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.optimize import curve_fit
-import multiprocessing, os
 
 from timeit import default_timer as timer
 
