@@ -24,7 +24,10 @@ energies `E_n` and populations `p_n = exp(−E_n/k_B T)/Z`:
     <J_α> = Σ_n p_n <n|J_α|n>
 
 Both sums run over all 2J + 1 states, so each pair (n, m) appears in both
-orders. At B = 0, `<J> = 0` and this is the susceptibility of CONV-0013.
+orders. At B = 0 with a crystal field even under time reversal (no
+parameters of odd rank), `<J> = 0` and this is the susceptibility of
+CONV-0013; with parameters of odd rank `<J> ≠ 0` at B = 0 and the term in
+`<J>` stays.
 The susceptibility along a unit vector n̂ is `χ_n̂ = n̂·χ·n̂`, and the powder
 average is `Tr χ / 3`.
 
@@ -39,7 +42,12 @@ This supersedes CONV-0013, which defined χ at B = 0 only. Nothing in the
 physics needs that limit: CONV-0013 dropped the term `−<J_α><J_β>/(k_B T)`
 because `<J> = 0` at zero field, `H_CEF` being invariant under time
 reversal. In a field `<J> ≠ 0` and the term is needed; with it the formula
-holds at any field, and at B = 0 every value of CONV-0013 stays. CONV-0013
+holds at any field, and at B = 0 every value of CONV-0013 stays. Parameters
+of odd rank break that invariance (they are odd under time reversal) and
+give `<J> ≠ 0` without a field; CONV-0013's formula misses the term there,
+by `gJ² μB² |<J>|² / (3 k_B T)` in the powder average. PyCrystalField's
+numerical dM/dB in a field (commit `de5abbf`) agrees with the
+formula, the term in `<J>` included, to 1e-9 of χ. CONV-0013
 also cited CONV-0008 for degenerate levels, which CONV-0015 has
 superseded.
 
