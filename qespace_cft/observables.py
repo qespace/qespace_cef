@@ -18,7 +18,13 @@ from . import constants as C
 from ._logging import get_logger
 from .ion import Ion, _level_index
 
-__all__ = ["boltzmann_population", "thermodynamics", "magnetization", "susceptibility"]
+__all__ = [
+    "boltzmann_population",
+    "thermodynamics",
+    "magnetization",
+    "susceptibility",
+    "scattering_weights",
+]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -409,12 +415,85 @@ def _pair_weights(ion: Ion, thermal: _Thermal) -> np.ndarray:
 def _pair_products(ion: Ion) -> np.ndarray:
     r""":math:`\mathrm{Re}\,\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle` of CONV-0016.
 
+    The real part of :func:`_matrix_element_products`, shape
+    [N] + (2J+1, 2J+1, 3, 3).
+    """
+    return _matrix_element_products(ion).real
+
+
+def _matrix_element_products(ion: Ion) -> np.ndarray:
+    r""":math:`\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle`, complex.
+
     Shape [N] + (2J+1, 2J+1, 3, 3), the pair (n, m) first and the 3x3 matrix
     last (ADR-0011, rule 6), from ``ion.Jxyz``: for Hermitian J_β,
-    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`.
+    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`. Hermitian
+    in (α, β). The one product behind the scattering weights and, as its
+    real part, the susceptibility.
     """
     J = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
-    return np.einsum("...anm,...bnm->...nmab", J, J.conj()).real
+    return np.einsum("...anm,...bnm->...nmab", J, J.conj())
+
+
+def scattering_weights(ion: Ion, temperature: ArrayLike) -> NDArray[np.complex128]:
+    r"""The scattering weights of each excitation i -> f at the Ion's field (CONV-0007).
+
+    .. math::
+
+        S^{\alpha\beta}(\hbar\omega) = \sum_{i,f} W_{if}^{\alpha\beta}\,
+            \delta(\hbar\omega - \varepsilon_{if}), \qquad
+        W_{if}^{\alpha\beta} = p_i \langle i|\hat{J}_\alpha|f\rangle
+            \langle f|\hat{J}_\beta|i\rangle,
+
+    the populations :math:`p_i` of :func:`boltzmann_population`, one entry
+    per ordered pair of eigenstates (i, f), elastic ones included. The
+    energies are the Ion's: ``ion.excitation_energies[..., i, f]`` =
+    :math:`\varepsilon_{if} = E_f - E_i` (CONV-0014), positive for neutron
+    energy loss; spectra return their weights only (ADR-0012). No neutron
+    factor: see :func:`cross_section_crystal` and
+    :func:`cross_section_powder`. Inside a degenerate level single entries
+    depend on the basis; only sums over the entries at one energy are
+    meaningful (CONV-0014).
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of complex, shape [N] + [M] + (2J+1, 2J+1, 3, 3)
+        :math:`W_{if}^{\alpha\beta}` at ``[..., i, f, α, β]``, dimensionless,
+        α and β in the local frame (CONV-0004). Hermitian and positive
+        semi-definite in (α, β); :math:`\sum_{i,f} \sum_\alpha
+        W_{if}^{\alpha\alpha} = J(J+1)`. 18 (2J+1)^2 floats per Hamiltonian
+        and temperature: 1000 of Ho3+ take 42 MB.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion at zero field: the sum rule J(J+1) = 35/4.
+
+    >>> import numpy as np
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> W = cft.scattering_weights(ion, 10.0)
+    >>> W.shape, round(float(np.einsum("ifaa->", W).real), 12)
+    ((6, 6, 3, 3), 8.75)
+    """
+    thermal = _thermal(ion, temperature, "scattering_weights")
+    products = thermal.rows(_matrix_element_products(ion), core=4)
+    p_i = thermal.p[..., :, np.newaxis, np.newaxis, np.newaxis]  # [N] + [M] + (2J+1, 1, 1, 1)
+    return p_i * products
 
 
 def _fluctuation(ion: Ion, thermal: _Thermal) -> np.ndarray:

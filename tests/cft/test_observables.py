@@ -666,3 +666,114 @@ def test_pair_weights_curie_inside_a_level():
                     expected = (p[n] - p[m]) / (E[m] - E[n])
                 assert W[j, n, m] == pytest.approx(expected, rel=1e-12, abs=1e-300)
         assert np.array_equal(W[j], W[j].T)
+
+
+# --- scattering_weights (CONV-0007, CONV-0014) --------------------------------------------
+
+
+def _level_blocks(E):
+    """Slices of the levels of ascending E (CONV-0015, by the package's own rule)."""
+    from qespace_cft.ion import _levels
+
+    return _levels(E)
+
+
+def _summed_by_levels(W, E):
+    """W [i, f, a, b] summed over the states of each pair of levels: (L, L, 3, 3)."""
+    blocks = _level_blocks(E)
+    return np.array([[W[si, sf].sum(axis=(0, 1)) for sf in blocks] for si in blocks])
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_detailed_balance(name, pars, Bxyz):
+    """W_fi^ab = e^(-eps_if / k_B T) W_if^ba, eps_if = E_f - E_i, for every pair (CONV-0007)."""
+    ion = _ion(name, pars, Bxyz)
+    T = np.array([2.0, 50.0])
+    W = cft.scattering_weights(ion, T)  # (2, 2J+1, 2J+1, 3, 3)
+    eps = ion.excitation_energies
+    for j, kT in enumerate(K_B * T):
+        swapped = np.swapaxes(W[j], 0, 1)  # [i, f, a, b] holds W[f, i, a, b] = W_fi^ab
+        expected = np.exp(-eps / kT)[:, :, None, None] * np.swapaxes(W[j], 2, 3)
+        assert np.abs(swapped - expected).max() <= 1e-12 * np.abs(W[j]).max()
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0), (0.0, 30.0, 0.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_sum_rule(name, pars, Bxyz):
+    """sum_if sum_a W_if^aa = J(J+1) at every temperature and field (CONV-0007, CONV-0014)."""
+    ion = _ion(name, pars, Bxyz)
+    J = ion.ion_data.J
+    W = cft.scattering_weights(ion, TEMPERATURES)
+    total = np.einsum("tifaa->t", W)
+    assert np.allclose(total, J * (J + 1), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_scattering_weights_hermitian_and_positive_in_alpha_beta(name, pars):
+    W = cft.scattering_weights(_ion(name, pars, (0.3, -0.5, 2.0)), 10.0)
+    assert np.array_equal(W, np.conj(np.swapaxes(W, -1, -2)))
+    assert np.linalg.eigvalsh(W).min() >= -1e-12 * np.abs(W).max()
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_scattering_weights_equal_v1_at_minus_B(name, pars, Bxyz):
+    """Equal to v1's scattering_function at -B (P21), its entries k = (i, f) reshaped to
+    [i, f, a, b], summed over each pair of levels (single entries inside a level depend on
+    the basis, CONV-0014); to 1e-10 of the largest weight. The energies equal v1's too."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    for T in [2.0, 50.0]:
+        eps_v1, W_v1 = v1.scattering_function(_v1(name, pars, -np.asarray(Bxyz)), T)
+        W_v1 = W_v1.reshape(dim, dim, 3, 3)
+        assert np.allclose(
+            eps_v1.reshape(dim, dim),
+            ion.excitation_energies,
+            rtol=0,
+            atol=1e-12 * max(np.ptp(ion.energies), 1.0),
+        )
+        W = cft.scattering_weights(ion, T)
+        mine, theirs = _summed_by_levels(W, ion.energies), _summed_by_levels(W_v1, ion.energies)
+        assert np.abs(mine - theirs).max() <= 1e-10 * np.abs(W).max()
+
+
+def test_scattering_weights_summed_unchanged_by_a_rotation_inside_a_level():
+    """Kramers doublets at B = 0 and a field of 1e-13 T, which turns the basis inside them:
+    the summed weights of each pair of levels are unchanged, to 1e-9 (CONV-0014)."""
+    ion = _ion(*CASES[0])
+    turned = ion.with_field((1e-13, 0.0, 0.0))
+    assert np.abs(turned.eigenvectors - ion.eigenvectors).max() > 1e-3  # the basis turned
+    a = _summed_by_levels(cft.scattering_weights(ion, 5.0), ion.energies)
+    b = _summed_by_levels(cft.scattering_weights(turned, 5.0), ion.energies)
+    assert np.abs(a - b).max() <= 1e-9 * np.abs(a).max()
+
+
+def test_susceptibility_uses_the_real_part_of_the_scattering_products():
+    """_pair_products is the real part of the one product of matrix elements."""
+    from qespace_cft.observables import _matrix_element_products, _pair_products
+
+    ion = _ion(*CASES[2], FIELDS)
+    assert np.array_equal(_pair_products(ion), _matrix_element_products(ion).real)
+
+
+def test_scattering_weights_shapes():
+    """[N] + [M] + (2J+1, 2J+1, 3, 3) (ADR-0011, rules 4 and 6), Ho3+ (17 states)."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 5.0, (17, 17, 3, 3)),
+        (_ion(name, pars), [5.0], (1, 17, 17, 3, 3)),
+        (_ion(name, pars, n_sets=4), [5.0, 10.0, 20.0], (4, 3, 17, 17, 3, 3)),
+        (_ion(name, pars, np.zeros((6, 3))), 5.0, (6, 17, 17, 3, 3)),
+    ]
+    for ion, T, shape in cases:
+        W = cft.scattering_weights(ion, T)
+        assert W.shape == shape and W.dtype == complex
+
+
+@pytest.mark.parametrize("temperature", [0.0, np.nan, [[1.0]], []])
+def test_scattering_weights_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.scattering_weights(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.scattering_weights("Ce", 10.0)
