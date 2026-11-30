@@ -1,7 +1,7 @@
 ---
 id: ADR-0013
 title: Names of the public API
-status: draft
+status: accepted
 date: 2026-11-26
 supersedes: ADR-0006
 superseded_by:

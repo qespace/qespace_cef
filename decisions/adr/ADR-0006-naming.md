@@ -1,11 +1,15 @@
 ---
 id: ADR-0006
 title: Names of the public API
-status: accepted
+status: superseded
 date: 2026-11-23
 supersedes:
-superseded_by:
+superseded_by: ADR-0013
 ---
+
+> Superseded by ADR-0013 on 2026-11-30: the same rules, and a register of
+> names without argument lists; tried in `feat/v2-tables` and
+> `feat/v2-thermal`.
 
 ## Context
 

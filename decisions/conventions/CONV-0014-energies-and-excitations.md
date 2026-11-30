@@ -51,11 +51,11 @@ sample and is not part of this convention.
 
 This supersedes CONV-0010 and CONV-0012. CONV-0010 gave the name
 `excitation_energies` to `E_n − E_0`, while the excitation energies of the
-spectra are all the pairs `E_f − E_i`; one quantity per name (ADR-0006)
+spectra are all the pairs `E_f − E_i`; one quantity per name (ADR-0013, rule 4)
 needs one definition. CONV-0012 gave the excitations as an unordered set
 without level information, a misunderstanding of the maintainer's intent
 (AUDIT A16): the pairs keep their states, so a weight traces back to its
-levels. Both also named code or array shapes, which are ADR-0006's and
+levels. Both also named code or array shapes, which are ADR-0013's and
 ADR-0007's (ADR-0004). The zero of energy and the weights are unchanged.
 
 The zero above is fixed by the Hamiltonian itself, the same for every ion,

@@ -1,7 +1,7 @@
 ---
 id: ADR-0010
 title: The v2 objects IonData, CrystalFieldParameters and Ion
-status: draft
+status: accepted
 date: 2026-11-26
 supersedes: ADR-0005
 superseded_by:

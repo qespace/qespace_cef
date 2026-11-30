@@ -1,11 +1,15 @@
 ---
 id: ADR-0005
 title: The v2 package qespace_cft and its objects IonData, CrystalFieldParameters and Ion
-status: accepted
+status: superseded
 date: 2026-11-23
 supersedes: ADR-0002
-superseded_by:
+superseded_by: ADR-0010
 ---
+
+> Superseded by ADR-0010 on 2026-11-30: parameter sets or fields as rows of
+> the `Ion`, never both, `with_field` and `StevensOperators`; tried in
+> `feat/v2-tables` and `feat/v2-thermal`.
 
 ## Context
 
