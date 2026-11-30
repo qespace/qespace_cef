@@ -12,6 +12,7 @@ from .ion import Ion
 from .ion_data import IonData
 from .observables import (
     boltzmann_population,
+    cross_section_crystal,
     magnetization,
     scattering_weights,
     susceptibility,
@@ -34,6 +35,7 @@ __all__ = [
     "magnetization",
     "susceptibility",
     "scattering_weights",
+    "cross_section_crystal",
 ]
 
 # The version is set in pyproject.toml only; the distribution is still qespace_cef.

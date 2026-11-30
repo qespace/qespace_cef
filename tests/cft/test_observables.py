@@ -5,6 +5,8 @@ has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
 compared with v1 at -B.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -777,3 +779,142 @@ def test_scattering_weights_bad_temperature_raises(temperature):
         cft.scattering_weights(_ion(*CASES[0]), temperature)
     with pytest.raises(TypeError):
         cft.scattering_weights("Ce", 10.0)
+
+
+# --- cross_section_crystal (CONV-0007) -------------------------------------------------------
+
+Q_ROWS = [(1.0, 0.0, 0.0), (0.3, -1.2, 2.0), (0.0, 0.0, 4.0)]  # 1/A, local frame
+E_INCIDENT = 30.0  # meV, test value
+
+
+def _blocks_summed(w, E):
+    """w [i, f] summed over each pair of levels of E (CONV-0015): (L, L); NaN kept."""
+    blocks = _level_blocks(E)
+    return np.array([[w[si, sf].sum() for sf in blocks] for si in blocks])
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_cross_section_crystal_equals_v1_at_minus_B(name, pars, Bxyz):
+    """3 rows of temperature and Q, paired; E_incident 30 and 3 meV, u2 0.01 A^2: equal to
+    v1's at -B (P21), reshaped to [i, f] and summed over each pair of levels, to 1e-10 of the
+    largest weight; NaN at the same pairs."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    T = [2.0, 10.0, 50.0]
+    for E_incident in [30.0, 3.0]:
+        w = cft.cross_section_crystal(ion, T, Q_ROWS, E_incident, u2=0.01)
+        assert w.shape == (3, dim, dim)
+        for k in range(3):
+            _, old = v1.cross_section_crystal(
+                _v1(name, pars, -np.asarray(Bxyz)), T[k], Q_ROWS[k], E_incident, u2=0.01
+            )
+            old = old.reshape(dim, dim)
+            assert np.array_equal(np.isnan(w[k]), np.isnan(old))
+            mine, theirs = _blocks_summed(w[k], ion.energies), _blocks_summed(old, ion.energies)
+            finite = np.isfinite(theirs)
+            assert np.array_equal(finite, np.isfinite(mine))
+            scale = np.nanmax(np.abs(old))
+            assert np.abs(mine[finite] - theirs[finite]).max() <= 1e-10 * scale
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_projector_along_an_axis(name, pars, axis):
+    """Q along axis c: the full projector (delta_ab - Q_a Q_b) gives the sum of the two
+    diagonal weights W^aa, a != c, times the prefactor of CONV-0007 written out here."""
+    ion = _ion(name, pars, (0.3, -0.5, 2.0))
+    Qnorm, T, u2 = 2.5, 10.0, 0.02  # 1/A, K, A^2
+    Q = np.zeros(3)
+    Q[axis] = Qnorm
+    w = cft.cross_section_crystal(ion, T, Q, E_INCIDENT, u2)
+    W = cft.scattering_weights(ion, T)
+    others = [a for a in range(3) if a != axis]
+    diagonal = (W[..., others[0], others[0]] + W[..., others[1], others[1]]).real
+    data = ion.ion_data
+    ratio = 1 - ion.excitation_energies / E_INCIDENT
+    kf_ki = np.sqrt(np.where(ratio >= 0, ratio, np.nan))
+    prefactor = (
+        cft.constants.gamma_r0_sq
+        * (data.gJ / 2 * data.form_factor(Qnorm)) ** 2
+        * np.exp(-(Qnorm**2) * u2 / 3)
+    )
+    expected = prefactor * kf_ki * diagonal
+    assert np.array_equal(np.isnan(w), np.isnan(expected))
+    finite = np.isfinite(w)
+    assert np.allclose(w[finite], expected[finite], rtol=1e-12, atol=1e-12 * np.nanmax(w))
+
+
+def test_cross_section_crystal_rows_are_paired():
+    """Row k of temperature and of Qxyz is data point k (ADR-0011, rule 3): equal to the
+    single calls; one value of temperature with rows of Q repeats it."""
+    ion = _ion(*CASES[0], n_sets=2)
+    T = [2.0, 10.0, 50.0]
+    w = cft.cross_section_crystal(ion, T, Q_ROWS, E_INCIDENT)
+    assert w.shape == (2, 3, 6, 6)
+    for k in range(3):
+        one = cft.cross_section_crystal(ion, T[k], Q_ROWS[k], E_INCIDENT)
+        assert np.allclose(w[:, k], one, rtol=1e-14, atol=0, equal_nan=True)
+    w_T = cft.cross_section_crystal(ion, 10.0, Q_ROWS, E_INCIDENT)
+    for k in range(3):
+        one = cft.cross_section_crystal(ion, 10.0, Q_ROWS[k], E_INCIDENT)
+        assert np.allclose(w_T[:, k], one, rtol=1e-14, atol=0, equal_nan=True)
+    w_Q = cft.cross_section_crystal(ion, T, Q_ROWS[1], E_INCIDENT)
+    assert w_Q.shape == (2, 3, 6, 6)
+
+
+def test_cross_section_crystal_shapes():
+    """ADR-0011's table: 200 rows of each for Ho3+ give (200, 17, 17); one each (17, 17)."""
+    ion = _ion(*CASES[2])
+    T = np.linspace(2, 20, 200)
+    Q = np.outer(np.linspace(0.5, 3, 200), [0.0, 0.6, 0.8])
+    assert cft.cross_section_crystal(ion, T, Q, E_INCIDENT).shape == (200, 17, 17)
+    assert cft.cross_section_crystal(ion, 5.0, (0, 0, 1), E_INCIDENT).shape == (17, 17)
+    assert cft.cross_section_crystal(ion, [5.0], (0, 0, 1), E_INCIDENT).shape == (1, 17, 17)
+
+
+def test_cross_section_crystal_nan_beyond_the_incident_energy_without_warning():
+    """Q133, as v1: NaN where E_f - E_i > E_incident, and no warning."""
+    ion = _ion(*CASES[0])  # Ce3+, excitations up to ~ 8 meV
+    E_incident = 3.0  # meV
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        w = cft.cross_section_crystal(ion, 10.0, (0, 0, 1), E_incident)
+    assert np.array_equal(np.isnan(w), ion.excitation_energies > E_incident)
+    assert np.isnan(w).any() and np.isfinite(w).any()
+
+
+@pytest.mark.parametrize(
+    ("temperature", "Qxyz"),
+    [
+        ([2.0, 5.0, 10.0], np.ones((5, 3))),
+        (10.0, np.zeros((0, 3))),
+        (10.0, (0.0, 0.0, 0.0)),
+        (10.0, [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+        (10.0, (1.0, 0.0)),
+        (10.0, (np.nan, 0.0, 1.0)),
+        (10.0, np.ones((2, 2, 3))),
+        (0.0, (0.0, 0.0, 1.0)),
+    ],
+)
+def test_cross_section_crystal_bad_conditions_raise(temperature, Qxyz):
+    """Rows of different lengths, no rows, Q zero or not (3,)/(M, 3), not finite; T <= 0."""
+    with pytest.raises(ValueError):
+        cft.cross_section_crystal(_ion(*CASES[0]), temperature, Qxyz, E_INCIDENT)
+
+
+@pytest.mark.parametrize(
+    ("E_incident", "u2"),
+    [
+        ([30.0, 40.0], 0.0),
+        (30.0, [0.0, 0.01]),
+        (0.0, 0.0),
+        (-5.0, 0.0),
+        (np.inf, 0.0),
+        (30.0, -0.1),
+    ],
+)
+def test_cross_section_crystal_bad_settings_raise(E_incident, u2):
+    """A setting is one value (ADR-0011, rule 1, Q134): rows raise; E_incident > 0, u2 >= 0."""
+    with pytest.raises(ValueError):
+        cft.cross_section_crystal(_ion(*CASES[0]), 10.0, (0, 0, 1), E_incident, u2)
