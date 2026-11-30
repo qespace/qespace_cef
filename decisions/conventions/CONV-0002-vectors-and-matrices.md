@@ -45,7 +45,7 @@ reciprocal basis, where they are read.
 A matrix such as U or a lattice matrix is both a set of vectors and a map,
 a change of basis. This CONV takes the reading of the map, so the formulas
 read as in the books. How arrays store matrices and stacks of independent
-vectors is ADR-0007 (ADR-0004).
+vectors is ADR-0011 (ADR-0004).
 
 The choice concerns every change of basis here (operators in the
 eigenbasis, CONV-0005, CONV-0011) and the lattices of the suite's

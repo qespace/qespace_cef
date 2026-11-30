@@ -1,11 +1,15 @@
 ---
 id: ADR-0008
 title: Observables and inputs of the v2 API
-status: accepted
+status: superseded
 date: 2026-11-24
 supersedes:
-superseded_by:
+superseded_by: ADR-0012
 ---
+
+> Superseded by ADR-0012 on 2026-11-30: the same choices without shapes
+> and signatures, every observable at the Ion's field, NaN cross sections
+> and settings; tried in `feat/v2-tables` to `feat/v2-neutron`.
 
 ## Context
 

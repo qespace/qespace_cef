@@ -1,7 +1,7 @@
 ---
 id: ADR-0011
 title: Shapes of arguments and results
-status: draft
+status: accepted
 date: 2026-11-26
 supersedes: ADR-0007
 superseded_by:

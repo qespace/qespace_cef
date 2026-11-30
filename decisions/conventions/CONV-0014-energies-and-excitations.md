@@ -56,7 +56,7 @@ needs one definition. CONV-0012 gave the excitations as an unordered set
 without level information, a misunderstanding of the maintainer's intent
 (AUDIT A16): the pairs keep their states, so a weight traces back to its
 levels. Both also named code or array shapes, which are ADR-0013's and
-ADR-0007's (ADR-0004). The zero of energy and the weights are unchanged.
+ADR-0011's (ADR-0004). The zero of energy and the weights are unchanged.
 
 The zero above is fixed by the Hamiltonian itself, the same for every ion,
 parameter set and field, and needs no choice. Shifting the ground state to

@@ -1,11 +1,15 @@
 ---
 id: ADR-0007
 title: Broadcasting and the layout of arrays
-status: accepted
+status: superseded
 date: 2026-11-23
 supersedes: ADR-0003
-superseded_by:
+superseded_by: ADR-0011
 ---
+
+> Superseded by ADR-0011 on 2026-11-30: rows of the Ion and of the data
+> points in place of NumPy broadcasting, and a core that ends in its
+> quantity; tried in `feat/v2-tables` to `feat/v2-neutron`.
 
 ## Context
 

@@ -1,7 +1,7 @@
 ---
 id: ADR-0012
 title: Observables and inputs of the v2 API
-status: draft
+status: accepted
 date: 2026-11-26
 supersedes: ADR-0008
 superseded_by:
