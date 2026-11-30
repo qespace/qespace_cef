@@ -126,6 +126,8 @@ tests/
                         input validation; strict xfail for P17
   test_performance.py   timing stubs, marker `perf`, deselected by default
   cft/                  the tests of qespace_cft, see below
+  crosscheck/           qespace_cft against PyCrystalField, opt-in, see below
+  data/                 frozen references, see below
 ```
 
 `pyproject.toml` puts `tests/` on the path, so the tests import the
@@ -250,6 +252,54 @@ tests/cft/
                         access; the parameters' message per table, one
                         line per call of each thermal observable; warnings still
                         shown
+  test_pycrystalfield_references.py
+                        qespace_cft against tests/data/, without
+                        PyCrystalField: energies, level projectors, M, χ
+                        along the field, the perturbative powder χ, the
+                        transition intensities, mapped as in
+                        tests/crosscheck/_pcf.py
 ```
 
 The v2 tests import v1 only to compare with it.
+
+`tests/crosscheck/` and `tests/data/` mirror no module. The crosscheck tests
+compare `qespace_cft` with PyCrystalField, an independent code (the
+dependency group `crosscheck`, pinned in `pyproject.toml`); each file starts
+with `pytest.importorskip("PyCrystalField")` and carries the marker
+`crosscheck`, deselected by default.
+
+```
+tests/crosscheck/
+  _pcf.py               the one helper: PyCrystalField's CFLevels from our
+                        ion and parameters, its basis, energies and
+                        constants mapped to ours, and every convention
+                        difference found, numbered, with the CONV it
+                        touches and PyCrystalField's definition
+  test_pcf_hamiltonian.py
+                        J matrices and every O_l^m both implement (ranks
+                        1-4 and 6, sine type included), the Hamiltonian;
+                        B00 and rank 5 named; the constants mapped
+  test_pcf_levels.py    the ten ions, random sets (seed fixed): energies
+                        and level projectors at zero field and in fields;
+                        Kramers doublets; PyCrystalField's banded solver
+                        conjugating complex eigenvectors pinned
+  test_pcf_thermal.py   partition function and heat capacity; M (its sign
+                        the other); χ along the field and its powder
+                        average (five-point dM/dB) against the draft
+                        CONV-0016; the perturbative χ at zero field
+                        (CONV-0013), its failure for Kramers ions and the
+                        term in ⟨J⟩ of odd ranks
+  test_pcf_neutron.py   transition intensities (real Hamiltonians), the
+                        powder spectrum with k_f/k_i and 2/3, the form
+                        factor; its real-part intensities, the missing
+                        Ce3+ form factor, the sign of its Debye-Waller
+                        factor and the lack of a single-crystal cross
+                        section pinned
+  write_references.py   writes tests/data/ from PyCrystalField, with the
+                        group; run only when the pin changes
+tests/data/
+  pycrystalfield_references.json
+                        PyCrystalField's results for four ions (its
+                        commit, constants, parameters and units inside),
+                        about 100 kB
+```
