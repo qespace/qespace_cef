@@ -45,3 +45,21 @@ def tests(session, numpy):
         "qespace_cef",
         "--ignore=qespace_cef/symbolic",
     )
+
+
+@nox.session(python="3.12")
+def crosscheck(session):
+    """The comparisons with PyCrystalField (tests/crosscheck, marker crosscheck).
+
+    PyCrystalField at the commit pinned in pyproject.toml, through the
+    dependency group ``crosscheck``: ``uv run nox -s crosscheck``.
+    """
+    session.run_install(
+        "uv",
+        "sync",
+        "--frozen",
+        "--group",
+        "crosscheck",
+        env={"UV_PROJECT_ENVIRONMENT": session.virtualenv.location},
+    )
+    session.run("pytest", "-q", "-p", "no:cacheprovider", "-m", "crosscheck")
