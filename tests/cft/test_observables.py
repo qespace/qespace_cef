@@ -918,3 +918,83 @@ def test_cross_section_crystal_bad_settings_raise(E_incident, u2):
     """A setting is one value (ADR-0011, rule 1, Q134): rows raise; E_incident > 0, u2 >= 0."""
     with pytest.raises(ValueError):
         cft.cross_section_crystal(_ion(*CASES[0]), 10.0, (0, 0, 1), E_incident, u2)
+
+
+# --- cross_section_powder (CONV-0007) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_cross_section_powder_equals_v1_at_minus_B(name, pars, Bxyz):
+    """3 paired rows of temperature and |Q|, E_incident 30 and 3 meV, u2 0.01 A^2: equal to
+    v1's at -B, summed over each pair of levels, to 1e-10 of the largest weight; NaN alike."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    T, Qnorm = [2.0, 10.0, 50.0], [0.5, 1.7, 4.0]
+    for E_incident in [30.0, 3.0]:
+        w = cft.cross_section_powder(ion, T, Qnorm, E_incident, u2=0.01)
+        assert w.shape == (3, dim, dim)
+        for k in range(3):
+            _, old = v1.cross_section_powder(
+                _v1(name, pars, -np.asarray(Bxyz)), T[k], Qnorm[k], E_incident, u2=0.01
+            )
+            old = old.reshape(dim, dim)
+            assert np.array_equal(np.isnan(w[k]), np.isnan(old))
+            mine, theirs = _blocks_summed(w[k], ion.energies), _blocks_summed(old, ion.energies)
+            finite = np.isfinite(theirs)
+            scale = np.nanmax(np.abs(old))
+            assert np.abs(mine[finite] - theirs[finite]).max() <= 1e-10 * scale
+
+
+def _icosahedron():
+    """The 12 vertices of an icosahedron, unit vectors: their sum of q_a q_b is 4 delta_ab."""
+    g = (1 + 5**0.5) / 2
+    v = [(0, s1, s2 * g) for s1 in (1, -1) for s2 in (1, -1)]
+    v = v + [(b, c, a) for a, b, c in v] + [(c, a, b) for a, b, c in v]
+    v = np.array(v, dtype=float)
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_powder_is_the_crystal_averaged_over_directions(name, pars, Bxyz):
+    """The powder equals cross_section_crystal averaged over the 12 directions of an
+    icosahedron, whose second moment is isotropic: <Q_a Q_b> = delta_ab / 3 exactly."""
+    directions = _icosahedron()
+    assert np.allclose(directions.T @ directions / 12, np.eye(3) / 3, rtol=0, atol=1e-15)
+    ion = _ion(name, pars, Bxyz)
+    Qnorm, T = 1.7, 10.0
+    crystal = cft.cross_section_crystal(ion, T, Qnorm * directions, E_INCIDENT, 0.01)
+    powder = cft.cross_section_powder(ion, T, Qnorm, E_INCIDENT, 0.01)
+    average = crystal.mean(axis=0)
+    assert np.array_equal(np.isnan(average), np.isnan(powder))
+    finite = np.isfinite(powder)
+    assert np.allclose(average[finite], powder[finite], rtol=0, atol=1e-12 * np.nanmax(powder))
+
+
+def test_cross_section_powder_shapes_and_rows():
+    """ADR-0011: (17, 17) for one each, (M, 17, 17) for rows; 3 temperatures against 5 |Q|
+    raise (the table's example); a single |Q| of zero is allowed (F(0) = 1)."""
+    ion = _ion(*CASES[2])
+    assert cft.cross_section_powder(ion, 5.0, 1.0, E_INCIDENT).shape == (17, 17)
+    assert cft.cross_section_powder(ion, [2.0, 5.0], 1.0, E_INCIDENT).shape == (2, 17, 17)
+    assert cft.cross_section_powder(ion, 5.0, [0.0, 1.0, 2.0], E_INCIDENT).shape == (3, 17, 17)
+    with pytest.raises(ValueError, match="same length"):
+        cft.cross_section_powder(ion, [2.0, 5.0, 10.0], np.linspace(0.5, 3, 5), E_INCIDENT)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "Qnorm", "E_incident", "u2"),
+    [
+        (10.0, -1.0, 30.0, 0.0),
+        (10.0, [1.0, np.nan], 30.0, 0.0),
+        (10.0, [], 30.0, 0.0),
+        (10.0, [[1.0]], 30.0, 0.0),
+        (10.0, 1.0, [30.0], 0.0),
+        (10.0, 1.0, 30.0, [0.0]),
+        (-1.0, 1.0, 30.0, 0.0),
+    ],
+)
+def test_cross_section_powder_bad_input_raises(temperature, Qnorm, E_incident, u2):
+    with pytest.raises(ValueError):
+        cft.cross_section_powder(_ion(*CASES[0]), temperature, Qnorm, E_incident, u2)

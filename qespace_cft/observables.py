@@ -25,6 +25,7 @@ __all__ = [
     "susceptibility",
     "scattering_weights",
     "cross_section_crystal",
+    "cross_section_powder",
 ]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
@@ -604,6 +605,74 @@ def cross_section_crystal(
     Q_hat = Q / Qnorm[..., np.newaxis]
     projector = np.eye(3) - Q_hat[..., :, np.newaxis] * Q_hat[..., np.newaxis, :]  # [M] + (3, 3)
     return _cross_section(ion, thermal, Qnorm, projector, E_incident, u2)
+
+
+def cross_section_powder(
+    ion: Ion,
+    temperature: ArrayLike,
+    Qnorm: ArrayLike,
+    E_incident: float,
+    u2: float = 0.0,
+) -> NDArray[np.float64]:
+    r"""The magnetic neutron cross section of one ion in a powder (CONV-0007).
+
+    As :func:`cross_section_crystal`, with the projector averaged over the
+    directions of Q, :math:`\langle \delta_{\alpha\beta} - \hat{Q}_\alpha
+    \hat{Q}_\beta \rangle = \tfrac{2}{3} \delta_{\alpha\beta}`:
+
+    .. math::
+
+        w_{if} = (\gamma r_0)^2 \, \sqrt{1 - \varepsilon_{if}/E_i}\,
+              [\tfrac{1}{2} g_J F(|Q|)]^2 e^{-|Q|^2 \langle u^2 \rangle / 3}
+              \tfrac{2}{3} \sum_\alpha W_{if}^{\alpha\alpha}.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive.
+    Qnorm : float or array_like of float, shape (M,)
+        Condition: the length of the momentum transfer in Å⁻¹, finite and
+        >= 0. Rows of temperature and Qnorm are paired (ADR-0011, rule 3).
+    E_incident : float
+        Setting: the incident neutron energy in meV, one positive value.
+    u2 : float, optional
+        Setting: the mean-square displacement in Å², one value >= 0.
+        Default 0.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (2J+1, 2J+1)
+        :math:`w_{if}` at ``[..., i, f]``, in barn sr⁻¹ per ion, the energies
+        ``ion.excitation_energies``. NaN, without a warning, where
+        :math:`\varepsilon_{if} > E_i` (as v1).
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        As :func:`cross_section_crystal`, with ``Qnorm`` negative in place of
+        a Q of zero.
+
+    Examples
+    --------
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [0.5]))
+    >>> cft.cross_section_powder(ion, 5.0, [0.5, 1.0, 2.0], 50.0).shape
+    (3, 6, 6)
+    """
+    E_incident, u2 = _setting("E_incident", E_incident, "meV"), _setting("u2", u2, "A^2")
+    if E_incident <= 0:
+        raise ValueError(f"E_incident must be positive, in meV; got {E_incident!r}.")
+    if u2 < 0:
+        raise ValueError(f"u2 must be >= 0, in A^2; got {u2!r}.")
+    thermal = _thermal(ion, temperature, "cross_section_powder", Qnorm=(Qnorm, ()))
+    Qnorm = thermal.conditions["Qnorm"]  # () or (M,), 1/A
+    if np.any(Qnorm < 0):
+        raise ValueError("Qnorm must be >= 0, in 1/A.")
+    return _cross_section(ion, thermal, Qnorm, 2 / 3 * np.eye(3), E_incident, u2)
 
 
 def _setting(name: str, value, unit: str) -> float:
