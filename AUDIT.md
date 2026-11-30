@@ -1,154 +1,152 @@
-# Code audit of qespace_cef
+# Audit of qespace_cft before 2.0
 
-Open findings from reviews of the code: the audit of 2026-11-19 (commit
-`747c871`, version 1.3.0) and the reviews since, as of `main` at `423827b`
-(2026-11-20). This file tracks; it is not a rule (ADR-0004). It cites the
-rules (`CLAUDE.md`, the ADRs and CONVs in [`decisions/`](decisions/)) by ID.
-The step being worked on is in [`PLAN.md`](PLAN.md), feature ideas are in
-[`ROADMAP.md`](ROADMAP.md), what was fixed is in
-[`CHANGELOG.md`](CHANGELOG.md). Remove an item when its change lands; IDs
-are never reused.
+The grand audit of 2026-11-30 (PLAN.md), on `main` at `6c0ebb5`. It
+replaces the audit of v1; that one is in the history (`git show
+b6c4996:AUDIT.md`). This file tracks; it is not a rule (ADR-0004). It cites
+the rules by ID; the step being worked on is in [`PLAN.md`](PLAN.md), ideas
+in [`ROADMAP.md`](ROADMAP.md). Remove an item when its change lands; IDs
+are never reused, new ones continue the old series.
 
-Places are named by module and function. Every P item still in the code has
-an `# AUDIT Pn:` comment where it happens and a Warnings section in the
-docstring of the public object it affects. P17
-also has strict `xfail` tests with expected values that don't come from
-the code (`test/known-problems`); a fix turns its tests green and removes
-the markers. P4 gets its test with the g-tensor convention (C7); P13 and
-P14 are data.
+Severity: **bug** = wrong result, run; **rule** = breaks a rule (CLAUDE.md,
+an ADR or a CONV); **docs** = the documentation is missing or wrong;
+**data** = a value without its source; **open** = not explained yet;
+**suggestion** = no rule broken.
 
-Severity: **bug** = wrong result, verified by running it; **bug (read)** =
-wrong from reading, not run; **rule** = breaks a rule (CLAUDE.md, an ADR or a CONV);
-**docs** = documentation does not match behaviour; **suggestion** = no rule
-broken. The evidence was rerun on `610c884` where it says so; the rest is
-from `747c871` and does not depend on what changed since.
+## 1. What v2 holds
 
-## 1. Physics and correctness
+- **The package** `qespace_cft` (`import qespace_cft as cft`), next to v1
+  until 2.0: `IonData`, `CrystalFieldParameters`, `Ion` (with
+  `with_field`), `StevensOperators`; the observables
+  `boltzmann_population`, `thermodynamics`, `magnetization`,
+  `susceptibility`, `scattering_weights`, `cross_section_crystal`,
+  `cross_section_powder`; `constants`, `config`.
+- **Decided:** ADR-0004 and ADR-0009 to ADR-0013; CONV-0001 to CONV-0007,
+  CONV-0011, CONV-0013 to CONV-0015 accepted; CONV-0016 a draft (section 4).
+- **Checked:** pytest 1757 passed, 20 xfailed (v1's known problems);
+  doctests of both packages; ruff on `qespace_cft` and `tests`. Every
+  result of v2 equals v1's (in a field, v1's at −B), to `config.rtol` or
+  bit for bit.
+- **Against an independent code:** PyCrystalField (dev group, `de5abbf`)
+  gives the levels of NdPd5Al2, NdRhIn5 and LiHoF4 to 3·10⁻¹³ K and the
+  powder intensity ratio of CePdAl3 exactly (1.407).
+- **Not checked:** `nox` (numpy 1 and 2) on v2; the Sphinx pages; a
+  single-crystal cross section against an independent code.
 
-| ID | Severity | Where | Finding | Evidence | Proposal |
-|---|---|---|---|---|---|
-| P4 | bug, rule | `observables.gtensor` | Even with a correct formula, g itself depends on the arbitrary basis inside the ground doublet: a change of basis turns g into g R with R a rotation, and only `G = g gᵀ` (the principal values and axes) is basis independent. The function returns g in whatever basis `eigh` picks. That goes against the draft on degenerate levels (CONV-0008) | Ce, `B20=1`, no field: diag(2.571, 2.571, 0.857) with `schur`, diag(2.571, −2.571, 0.857) with `eigh` | Return G, or the principal values and axes; together with P17 and C7 (CONV-0008) |
-| P13 | data | `Ion` table, Ce | The `<j0>`/`<j2>` coefficients for Ce are those of Ce²⁺, the only Ce entry in the ILL table (`atoms-form-factors.txt`); the generator that built the table (`composeTables`, in the history at `747c871`) mapped `ce` to `Ce2`. The other ions use the 3+ values | `atoms-form-factors.txt`: only `{F Ce2 ...}` lines | Record it as a known approximation next to the value, with its source (CONV-0007) |
-| P14 | data, rule | `Ion` table | The values (J, gJ, α, β, γ, form factors) have no source next to them (CLAUDE.md 3.2.2); the generator named "Czech guys" and "J.P. Brown" | read | Cite Stevens (1952) / Hutchings (1964) for α, β, γ and the ILL / ITC Vol. C tables (with DOI) for the form factors |
-| P17 | bug | `observables.gtensor` | The z column uses `\|<0\|J_α\|0>\|`. The `abs()` makes even `G = g gᵀ` depend on the basis inside the doublet, so the principal g values are wrong in a general basis. (From the maintainer's notes: "I feel implementation of `gtensor` is wrong") | Ce, 5 random bases of the ground doublet: the spread of g gᵀ is 2.93 (`B20=1`) and 2.15 (low symmetry) with the code's formula, 4e-15 with `g_αβ = gJ Tr(P J_α σ_β)`. For `B20=1` the principal values of the latter are 0.857, 2.571, 2.571 (correct). Run on `610c884` | `g_αβ = gJ Tr(P J_α σ_β)` over the doublet, reported as G or principal values (P4); the convention with C7; non-Kramers doublets need their own treatment |
-| P21 | convention | `CEFion` (Zeeman term), `CEFion.magnetic_moment`, `magnetization`, `magnetization_exchange`, `susceptibility(method='magnetization')` | The code uses the moment-parallel convention, `−gJ μB J·B` and the moment `+gJ μB <J>`; the draft CONV-0006 takes the electron's sign, `+gJ μB J·B` and `−gJ μB <J>` | read (ARCHITECTURE.md, Physics conventions) | Flip both signs in one change, with CONV-0006's tests; energies, M along B, χ and the cross sections stay, ⟨J⟩ and the eigenvectors in a field become their time-reversed partners. Done in v2: `qespace_cft.Ion` (`feat/v2-ion`) takes CONV-0006's sign; v1 keeps its own until 2.0, when `qespace_cef` is removed |
-| P22 | convention | `susceptibility` (v1) | v1 returns χ at zero field whatever field the ion was solved in; the draft CONV-0016 defines χ at the ion's field, with the term `−<J_α><J_β>/(k_B T)` | read (ARCHITECTURE.md, Observables; CHANGELOG.md) | Accepted 2026-11-27: v1 keeps its own until 2.0, when `qespace_cef` is removed; v2 follows CONV-0016. At B = 0 the two agree |
+## 2. Reproducibility of published results
 
-## 2. Documentation against behaviour
+Four examples in `examples/`, written by an agent that read only the
+documentation (branch `test/published-examples`, merged in `6c0ebb5`).
+Each script states its reference, status and `OPEN:` points.
 
-None open.
+| Compound | Reference | Reproduces | Doesn't |
+|---|---|---|---|
+| LiHoF4 | Phys. Rev. B 70, 144411 (2004) | the operators of Eq. (A1) exactly; the Zeeman diagram for B ∥ x to the accuracy of reading it (about 1 K) | – |
+| NdPd5Al2 | J. Phys.: Condens. Matter 30, 255801 (2018) | levels to 0.03 K, wave functions to the table's rounding; INS transitions at the paper's energies | χ with the molecular field (D3) |
+| NdRhIn5 | J. Phys. Soc. Jpn. (2007), Hieu et al. | levels to 0.05 K, wave functions to 0.0005; S → R ln 2 | λ, χ₀ and the magnetic order (not single-ion; D3) |
+| CePdAl3 | Phys. Rev. Research 6, 023117 (2024) | levels to 0.009 meV, wave functions to 0.003; the anisotropy of the 2.05 meV level (Fig. 9e) | P23, P24 |
 
-## 3. Architecture
+## 3. Open findings
+
+### 3.1 Physics and data
+
+| ID | Severity | Where | Finding | Proposal |
+|---|---|---|---|---|
+| P4, P17 | bug (v1) | v1 `observables.gtensor` | g depends on the basis inside the ground doublet, and the `abs()` of P17 makes even g gᵀ wrong in a general basis; v2 has no g-tensor | The g-tensor of v2 with its convention (C7), as G or principal values; v1's goes at 2.0 |
+| P13 | data | `tables` (Ce form factor) | Ce's `<j0>`/`<j2>` are Ce²⁺'s, the only Ce entry of the ILL table | Record it as a known approximation with its source (CONV-0007) |
+| P14 | data, rule | `tables` | J, gJ, α, β, γ and the form factors have no source next to them (CLAUDE.md 3.2.2) | Stevens (1952) / Hutchings (1964); the ILL / ITC Vol. C tables, with DOI |
+| H6 | data | `tables`, `allowed` | The point-group table, copied from v1, allows m = ±3 for C2 and has no Ci (`AUDIT_GPT.md`) | Correct it with a source, or replace it by qespace's crystallography (A7) |
+| P23 | open | CePdAl3, Fig. 9(f) | The 7.05 meV level: h0h/k = 10.2 against about 2.3 in the figure, in both frames left by Q140 | Test the single-crystal cross section against an independent calculation (T2); check the paper's model curve (offset, window) |
+| P24 | open | CePdAl3, the S(E) panel (e) of the INS figure | The 2.05 meV peak comes out 1.4 (powder) to 1.8 (the (hkh) plane) times the one near 7 meV; the figure shows it weaker. PyCrystalField gives the same 1.407 | Check whether the panel shows S (k_f/k_i removed: powder 1.10), peak heights against areas with an energy-dependent resolution, and the Q range each energy covers |
+
+### 3.2 Documentation (from the reproducibility examples)
 
 | ID | Severity | Finding | Proposal |
 |---|---|---|---|
-| A2 | suggestion | `CEFion` is a stateful object: the constructor builds H, `diagonalize()` mutates `Jx/Jy/Jz` and changes their meaning (free-ion basis before, eigenbasis after; a list before, an array after), and `energies` is `[]` until diagonalised. This made a second `diagonalize()` rotate J twice (P5, fixed) and makes every observable depend on the call order | ADR-0002 (`Hamiltonian`). Open there: when it is solved and whether it is immutable (Q29), observables as functions or methods (Q31) |
-| A3 | suggestion | Observables in a field rebuild a whole `CEFion` from `ion` and `cfp` and ignore `cefion.Hfield`, so the field lives in two places | Pass the field to the solver only; the observables take a solved state |
-| A4 | rule | `from .observables import *` exports `np`, `C`, `ArrayLike`, `CEFion` again, and the submodules. With no `__all__`, the public API is undefined (CLAUDE.md 6.2 "public entry point") | `__all__` in `__init__` and in every module |
-| A5 | rule (CONV-0005) | `symbolic/cefmatrices.py` is a second, sympy, construction of the J matrices besides the module functions `J_x`, `J_y`, `J_z`, `J_plus`, `J_minus`. It is experimental, not imported and not tested. (`StevensBase` takes its J matrices from the module functions since `refactor/j-matrices`, with all its matrices bit-identical.) | Waits with A9 |
-| A6 | suggestion | `StevensBase` has 49 hand-written methods. It works and is tested, but adding l = 7… or checking the normalisation means editing 49 formulas | Keep it as the reference for now; later, generate `O_lm` from one closed formula (e.g. via the Racah tensor operators) and keep the hand-written table only as a test fixture |
-| A7 | suggestion | `CEFpars` stores the point group but doesn't use it; `allowed_Bpars` is a lookup table without the relations between parameters (cubic B44 = 5 B40) | Decide what point-group support should be (CONV-0004, `ROADMAP.md`), then build it on the one table, with tests |
-| A8 | suggestion | The ion data sit in a dictionary literal in `Ion.__init__`, rebuilt on every `Ion()`; `data_containers.py` holds only the point groups | Put the data tables (ions, point groups, allowed parameters) in one data module with their sources; move `atoms-form-factors.txt` out of the package (e.g. `tools/`) |
-| A9 | suggestion | Files that ship without a use: `thermodynamics-magnetism.png`, `qespace_cef/README.md`, `atoms-form-factors.txt` (kept for now, by your decision) | Move the reference to the README or the docs; keep the rest out of the wheel when the data question is settled |
-| A10 | rule | Validation: a bare `Exception` for a non-Hermitian H in `CEFion`, `NameError` for an unknown point group, `KeyError` for an unknown ion; the Hermiticity check in the constructor is an absolute `allclose` (CLAUDE.md 5.5, 5.6) | `ValueError` at the public boundary, relative tolerances from one config place |
-| A11 | rule | `qespace_cef.config` holds only the level tolerance of CONV-0008 (`rtol`, `E_floor`; `rtol · J` also for the J_z degeneracy of CONV-0011). Still outside it: `Eimag_precision=10` in `diagonalize`, the coefficient threshold `10⁻precision` of `CEFion.summary`, `eps = 1e-5` T, `precision=1e-5` (CLAUDE.md 5.6) | Move them into `config` as relative tolerances, read at call time |
-| A14 | suggestion | Stevens operators can be had two ways, `StevensBase(J).O4m3()` and `StevensBase(J)['4m3']`, and `implementedOps` finds them through `cls.__dict__`: two access paths for one thing, with string keys to parse. (From the maintainer's notes: "Should we settle on just one of them?") | Settle on one with A2 and A6, e.g. `stevens(J, l, m)` or `ops[l, m]` with integers; the methods go when A6 generates the operators. Breaking (v2) |
-| A15 | suggestion | Every call solves one point: a scan over parameters or fields is a Python loop over `CEFion` objects, 15× slower than one batched diagonalisation (ADR-0007, measured on `afa1dd5`) | ADR-0005 and ADR-0007, in `refactor/api-v2`; the feature in `ROADMAP.md` |
+| D1 | docs | `README.md` and the Sphinx pages describe v1 only; v2 has the last section of `ARCHITECTURE.md` and its docstrings | A v2 README and user guide, with 2.0 |
+| D2 | docs | `cft.constants` has no N_A, μ₀, k_B in J/K, μB in J/T or emu: every example converts to emu/mol, SI molar χ or J/(K mol) with its own CODATA values | Add them with their sources, or conversion helpers; decide with D1 |
+| D3 | docs | `magnetization_exchange` is in ADR-0013's register but not implemented; no mean-field χ | A CONV for the mean field, then the observable (section 4) |
+| D4 | docs | Nothing says how the local frame relates to the crystal axes in the plane; `allowed()` says only "z along the main symmetry axis" (CONV-0004: the crystal frame later) | Say it in the docstrings now; the crystal frame with qespace's crystallography |
+| D5 | rule | References to superseded ADRs: `ion.py` (`eigenvectors`, ADR-0007), `ion_data.py` (ADR-0008), `tests/cft/test_ion_data.py` (ADR-0008, twice) | Point to ADR-0011 and ADR-0012 |
+| D6 | suggestion | No unit mK for parameters; no line shape for excitations (CONV-0014 leaves it to the user) | Leave, or add with D2 |
 
-## 4. Code quality
+### 3.3 Code, dependencies and tests
 
-| ID | Finding | Proposal |
-|---|---|---|
-| Q2 | Naming is not uniform, and no rule says what it should be. camelCase: `pointGroup`, `pointGroupName`, `mffCoefficients`, `implementedOps`. Words fused with symbols or capitalised: `Hfield`, `Hfield_direction`, `Bpars`, `Bdict`, `allowed_Bpars`, `Jval`, `J2p1`, `Eimag_precision`, `Alpha/Beta/Gamma`, the classes `CEFion`, `CEFpars`. The typo in `boltzman_population`. Physics symbols (`J`, `Q`, `T`, `Ei`, `B_iso`, `gJ`, `Jx`, `O4m3`) follow the formulas. The code and the docstrings index the operators and parameters with k, q; CONV-0001 and the documentation use l, m. Scanned at run time on `8a39456` | The classes are renamed in ADR-0002 (`CEFpars` → `Blm`, `CEFion` → `Hamiltonian`, `import qespace_cef as cef`). For the rest, a written rule (Q26): snake_case for words, physics symbols as in the formulas, listed; then rename with A2, in v2, possibly with deprecated aliases in a last 1.x |
-
-## 5. Dependencies
-
-None open. The runtime needs only `numpy>=1.26`.
-
-## 6. Comments and conventions
-
-### 6.1 Comments that ask for something
-
-None open.
-
-### 6.2 Conventions the findings wait for
-
-The definitions found in the code (C1–C12 of the audit) are now CONVs in
-`decisions/conventions/`, except C7. Each accepted CONV gets a test that
-names its ID (CLAUDE.md 6.6).
-
-| CONV | Status | Open | Findings waiting |
+| ID | Severity | Finding | Proposal |
 |---|---|---|---|
-| CONV-0001 parameters and operators | accepted | Q33 | – |
-| CONV-0003 units | accepted | – (outputs per ion, in units built from the inputs with μB, k_B and barn) | – |
-| CONV-0004 frames | accepted | – (one local frame; the crystal frame later) | A7 |
-| CONV-0005 basis | accepted | – (the J matrices are the root: order `\|J>, ..., \|−J>`, Condon–Shortley phases; everything else follows) | A5 |
-| CONV-0006 Zeeman term | accepted | – (the electron's sign, μ = −gJ μB J, ℋ_Z = −μ·B) | P21 |
-| CONV-0007 cross sections | accepted | – | P13 |
-| CONV-0015 degenerate levels (supersedes CONV-0008) | accepted | – (the tolerance `rtol · max(max E − min E, E_floor)`) | P4 |
-| CONV-0011 canonical basis | accepted | – (J_z inside the level, J_x then J_y, Kramers partners by time reversal for a time-even Hamiltonian; integer-J levels unpaired until the irreps replace it) | the eigenvectors `summary` prints |
-| CONV-0013 susceptibility (supersedes CONV-0009) | accepted | – | P21 (the finite-difference test with the moment of CONV-0006) |
-| CONV-0016 susceptibility in a field (supersedes CONV-0013) | draft | the term `−<J_α><J_β>/(k_B T)` against Jensen and Mackintosh, Eq. (2.1.18) | P22 |
-| CONV-0014 energies and excitations (supersedes CONV-0010, CONV-0012) | accepted | – | A16 |
-| CONV-0002 vectors and matrices | accepted | – (vectors as columns, `U_mn = <m\|n>`) | – |
-| C7 g-tensor | no draft | its definition from the ground doublet, what is returned, non-Kramers doublets | P4, P17 |
+| A6 | suggestion | `StevensOperators` builds its 49 operators from hand-written formulas | Generate them from one closed formula later; keep the table as a test fixture |
+| A7 | suggestion | `point_group` is stored, not used; `allowed` has no relations between parameters | Decide what point-group support is (ROADMAP.md) |
+| A17 | rule | `ruff check .` fails: 21 errors, all in the maintainer's older scripts `examples/fit_cef_mock.py` and `examples/CePdAl3/CePdAl3-analysis*.py` (they use `mikibox`) | Exclude them from ruff, move them out of `examples/`, or update them to v2 |
+| A18 | bug | PyCrystalField at `de5abbf` doesn't import as installed: it needs `yaml`, which it doesn't declare | `uv add --dev pyyaml` (CLAUDE.md 4.2) |
+| T1 | rule | `nox` (numpy 1 and 2, CLAUDE.md 5.7) has not run on v2 | Run before 2.0 |
+| T2 | open | The cross sections are tested against v1 and PyCrystalField's powder only; no independent single-crystal check (P23) | Test the neutron observables further: an independent single-crystal calculation, the CePdAl3 maps |
 
-## 7. Work packages for the open findings
+## 4. Open decisions
 
-Each is one branch (CLAUDE.md 1.3); the one being worked on is in
-`PLAN.md`. Each P fix is its own commit with a physics explanation, turns
-its `xfail` green and carries `!` and `BREAKING CHANGE` when results change.
-
-1. **`fix/conventions`**: the fixes that wait for a CONV (section 6.2) or
-   need sources: P4, P13, P14, P17.
-2. **`refactor/api-v2`**, version 2.0, on ADR-0005, ADR-0006 and ADR-0007: A2–A4, A10,
-   A11, A14, A15, A16, Q2, P21. Planned first (CLAUDE.md 2.3).
-3. Later: A6 and A7 (in `ROADMAP.md`), A8, A9.
-
-## 8. Questions for the maintainer
-
-Answered questions are removed; their answers are in the ADRs, the CONVs and
-`PLAN.md`. The IDs continue after those of the review sessions.
-
-- **Q11 (section 6.2).** Which draft do you want to decide next? P4 and P17
-  wait for C7 (no draft yet) and CONV-0008.
-- **Q32 (ADR-0004).** IDs: this package numbers its own `ADR-xxxx` and
-  `CONV-xxxx`, and a suite ADR copied here keeps its suite ID (CLAUDE.md 3.4),
-  so two different ADR-0001 can meet. Prefix ours (e.g. `CEF-ADR-0001`), or
-  keep suite copies in their own folder?
-- **Q33 (CONV-0001).** CONV-0001 labels the sine-type parameters `B4m3`,
-  the package's current name. McPhase itself writes `B43S` (manual node123:
-  "negative q parameters such as B_2^{-2}, are specified as: B22S"). Keep
-  `B4m3` and map McPhase files on input, or switch to `B43S`?
-- **Q34 (CONV-0001).** The CONV template has an `enforced_by` line naming the
-  test; CONV-0001 has none, and an accepted CONV is never edited. Leave it,
-  with the tests naming the CONV (`test_conv_0001_*`), or supersede CONV-0001
-  with a copy that adds the line?
-
-## 9. Needs later attention
-
-- **A16 (CONV-0014, ADR-0007).** Decided 2026-11-23: the excitation
-  energies `E_f − E_i` and the weights keep their pairs (i, f), as matrices
-  `S + (2J+1, 2J+1)` and `S + (3, 3, 2J+1, 2J+1)`; the excitations from the
-  ground state are the row `[..., 0, :]`. The code still returns flat
-  `(2J+1)²` entries (`scattering_function`, the cross sections, the
-  `test_conv_0012_*` tests); it follows in `refactor/api-v2`.
-
-## 10. Independent review (`AUDIT_GPT.md`)
-
-A review at `a1fac60` (2026-11-23), its code findings reproduced on
-`9b49c3d` (2026-11-24). Its IDs, and where each goes:
-
-| ID | Finding | Where |
+| ID | Question | Waits for |
 |---|---|---|
-| H6 | point-group table wrong for C2, Ci missing | left: the crystallography symmetry API replaces it |
-| H7, H8 | v2 names and meanings | settled by ADR-0005, ADR-0006, ADR-0007, CONV-0014 |
-| M1 | v1 stores eigenvectors as rows | `NAMING.md`; v2 tests against v1 transpose |
-| M2 | what `notation` covers | `refactor/api-v2` |
-| M3 | temperature arrays in `scattering_function` | `refactor/api-v2` broadcasts; v1 takes a scalar only |
-| M4 | inputs mutable after solving | `refactor/api-v2` (ADR-0005) |
-| M7 | the fitting sketch doesn't run | left: a sketch, replaced in v2 |
-| M9 | Ce²⁺ form factor, Stevens-factor sources | P13, P14 |
-| M10 | exports, return structures | `refactor/api-v2` |
-| L3 | references to superseded decisions | corrected in the descriptions |
-| L4 | results need the commit | `refactor/api-v2` (release) |
+| CONV-0016 | Its `OPEN:`: the term −⟨J_α⟩⟨J_β⟩/k_BT against Jensen and Mackintosh, Eq. (2.1.18) | the maintainer's check; then acceptance |
+| C7 | The g-tensor: its definition from the ground doublet, what is returned, non-Kramers doublets | a draft CONV (P4, P17) |
+| Mean field | `magnetization_exchange` and a mean-field χ (D3) | a draft CONV |
+| Q140 | CePdAl3: is the parameters' z along a or c? The data fix y along b only | the maintainer |
+| Q141 | CePdAl3, the S(E) panel (e): E_i and the range of Q in the in-plane average | the maintainer |
+| Q32 | IDs: our ADR/CONV numbers and copies of suite ADRs can collide; prefix ours, or keep copies apart? | the maintainer |
+| Q33 | Sine-type labels: CONV-0001 writes `B4m3`, McPhase `B43S`; v2 indexes by `(l, m)`; matters only when McPhase files are read | the maintainer |
+| Q34 | CONV-0001 has no `enforced_by` line; leave it (tests name the CONV) or supersede with one? | the maintainer |
+
+## 5. What 2.0 needs
+
+1. Remove `qespace_cef/` and the findings that go with it (section 6).
+   Decide where `qespace_cef/symbolic/` (the maintainer's experiments, A5)
+   and v1's files without a use (A9) go.
+2. Replace the comparisons with v1 in `tests/cft/` by stored references or
+   PyCrystalField, before v1 is removed.
+3. The repository renamed `qespace_cft` (the maintainer); the distribution
+   name and `__version__` follow.
+4. A migration guide from `NAMING.md`; D1.
+5. `examples/` against the real API: `obs-signatures.py` is still a
+   mock-up of the observables; A17.
+6. T1, then a pinned release (review L4).
+
+## 6. The audit of v1, item by item
+
+Every item of the previous audit and of the independent review
+(`AUDIT_GPT.md`), with where it stands in v2. **Open** items are in
+sections 3 and 4; **settled** ones are done in v2 by the decision named;
+**v1** ones end when `qespace_cef` is removed at 2.0 (section 5). The code
+still cites P13, P14, P21 and H6.
+
+| ID | Finding of the v1 audit | In v2 |
+|---|---|---|
+| P4 | g depends on the basis inside the ground doublet | open: C7, section 4 |
+| P13 | Ce form factor is Ce²⁺'s | open: section 3.1 |
+| P14 | the ion table has no sources | open: section 3.1 |
+| P17 | `abs()` in the g-tensor | open: C7, section 4 |
+| P21 | v1's moment-parallel Zeeman sign | settled: `Ion` follows CONV-0006; v2 at B equals v1 at −B; v1 |
+| P22 | v1's χ at zero field in any field | settled: CONV-0016 (draft); v1 |
+| A2 | `CEFion` is stateful | settled: `Ion` immutable, computed on first access (ADR-0010) |
+| A3 | the field in two places | settled: the field is the `Ion`'s only (ADR-0010, ADR-0012) |
+| A4 | no `__all__` | settled: every module, tested (ADR-0013, rule 10) |
+| A5 | a second, sympy construction of the J matrices in `symbolic/` | v2 builds everything from `operators.J_*` (CONV-0005); `symbolic/` is v1's, section 5 |
+| A6 | 49 hand-written operators | open: section 3.3 |
+| A7 | point group stored, not used | open: section 3.3 |
+| A8 | ion data rebuilt in `Ion.__init__` | settled: one private module `tables` |
+| A9 | files shipped without a use | v1: section 5 |
+| A10 | bare `Exception`, `NameError`, `KeyError`; absolute Hermiticity check | settled: `TypeError`, `ValueError`, `NotImplementedError` at the boundary (run: unknown ion, point group, notation); no Hamiltonian taken as input |
+| A11 | tolerances outside `config` | settled: `config.rtol`, `config.E_floor` only; no other tolerance in `qespace_cft` (grep) |
+| A14 | two access paths to the operators | settled: `StevensOperators(J)[l, m]` (ADR-0010) |
+| A15 | one point per call | settled: rows of sets or fields, one batched solve (ADR-0010, ADR-0011) |
+| A16 | excitations as flat entries | settled: pairs `[..., i, f]` (ADR-0011, CONV-0014) |
+| Q2 | no naming rule | settled: ADR-0013; v1 names mapped in `NAMING.md` |
+| Q11 | which draft next | replaced by section 4 (CONV-0016, C7, mean field) |
+| Q32, Q33, Q34 | IDs; sine-type labels; `enforced_by` | open: section 4 |
+| H6 | point-group table (C2, Ci) | open: section 3.1 |
+| H7, H8 | v2 names and meanings | settled: ADR-0010 to ADR-0013, CONV-0014 |
+| M1 | v1 stores eigenvectors as rows | settled: columns (CONV-0002); v1 |
+| M2 | what `notation` covers | settled: Stevens only (ADR-0012) |
+| M3 | temperature arrays | settled: temperature as rows (ADR-0011) |
+| M4 | inputs mutable after solving | settled: immutable inputs (ADR-0012) |
+| M7 | the fitting sketch doesn't run | open: A17, section 5 |
+| M9 | Ce²⁺ form factor, Stevens-factor sources | open: P13, P14 |
+| M10 | exports, return structures | settled: `__all__`, the named tuple of `thermodynamics` (ADR-0012) |
+| L3 | references to superseded decisions | open again: D5 |
+| L4 | results need the commit | open: section 5 |
