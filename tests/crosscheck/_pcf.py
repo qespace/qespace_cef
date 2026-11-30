@@ -53,6 +53,13 @@ named here, with the CONV it touches and PyCrystalField's own definition:
     is degenerate. It is CONV-0013's formula, without the term in <J> of
     the draft CONV-0016, which isn't zero at B = 0 if parameters of odd
     rank are given.
+12. The form factor of Ce3+. ``pcf_lib/RE_formfactors.pck`` has Ce2+ but
+    no Ce3+, and ``RE_FormFactor(Q, "Ce3+")`` raises IndexError; for the
+    other nine ions its F^2 equals ours squared.
+13. No single-crystal cross section. Every neutron spectrum of ``CFLevels``
+    sums p_i |<i|J_a|f>|^2 over the three a: the powder's sum, without the
+    projector of a Q direction (CONV-0007), so a single crystal can't be
+    compared (AUDIT T2, P23).
 """
 
 import contextlib
