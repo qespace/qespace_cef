@@ -18,6 +18,7 @@ dependencies = [
 dev = [
     "furo>=2025.12.19",
     "nox>=2026.10.20",
+    "pycrystalfield",
     "pytest>=9.0.2",
     "ruff>=0.17.6",
     "sphinx>=9.1.0",
@@ -35,6 +36,9 @@ build-backend = "uv_build"
 module-root = ""
 # v1 and v2 side by side until 2.0 (ADR-0005).
 module-name = ["qespace_cef", "qespace_cft"]
+
+[tool.uv.sources]
+pycrystalfield = { git = "https://github.com/asche1/PyCrystalField", rev = "de5abbf" }
 
 [tool.ruff]
 line-length = 100
