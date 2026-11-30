@@ -33,6 +33,12 @@ Option 2.
   of its own; the susceptibility too, as CONV-0016 defines it.
 - **Spectra return their weights only**; their energies are the
   `Ion`'s excitation energies (CONV-0014).
+- **A cross section is NaN** for an excitation the neutron cannot make,
+  `E_f − E_i` above the incident energy: no number stands for an
+  impossible event, and a sum over such entries shows it.
+- **The incident energy and the mean-square displacement are settings**
+  of the cross sections, one value per call; several incident energies
+  are several calls.
 - **Thermodynamics returns a named tuple** of the quantities of ADR-0013,
   rule 6.
 - **What concerns one Hamiltonian**, `get_degeneracies` and `summary`,
