@@ -36,6 +36,15 @@ named here, with the CONV it touches and PyCrystalField's own definition:
    opposite sign of CONV-0007's exp(-Q^2 <u^2> / 3).
 9. Heat capacity. ``Cp_from_CEF`` is in J/(K mol), R = 8.31432 J/(K mol)
    written in it; ours is in k_B per ion.
+10. Eigenvectors of a complex Hamiltonian. ``CFLevels.diagonalize()``, by
+    default ``scipy.linalg.eig_banded`` on ``_findbands``, gives the band
+    from the upper diagonals of H as the lower band: it solves the complex
+    conjugate of H, with the same energies and conjugated eigenvectors (a
+    bug of PyCrystalField, test_pcf_levels). ``diagonalize(old=True)``,
+    ``scipy.linalg.eigh`` on H, is right; the helper uses it. The
+    intensities and the perturbative susceptibility, sums of
+    |<i|J_a|j>|^2, don't change under the conjugation; the magnetisation
+    diagonalises H itself.
 """
 
 import contextlib
@@ -112,13 +121,14 @@ def hamiltonian_in_field(cf, name, Bxyz_pcf):
     return cf.H + gJ * MU_B_PCF * sum(b * Ja for b, Ja in zip(B, J_ops))
 
 
-def solve_in_field(cf, name, Bxyz_pcf):
+def solve_in_field(cf, name, Bxyz_pcf, banded=False):
     """(energies, eigenvectors as columns) of the Hamiltonian in a field, in our basis.
 
-    PyCrystalField's own eigensolver (``CFLevels.diagonalize``, banded), on
-    ``CFLevels.Hamiltonian``; energies unshifted (``eigenvaluesNoNorm``),
-    the kets of ``eigenvectors`` (rows) turned into columns in our basis.
+    PyCrystalField's own ``CFLevels.diagonalize`` on ``CFLevels.Hamiltonian``,
+    by ``eigh`` (``old=True``) unless ``banded`` (difference 10); energies
+    unshifted (``eigenvaluesNoNorm``), the kets of ``eigenvectors`` (rows)
+    turned into columns in our basis.
     """
     field = pcf.CFLevels.Hamiltonian(hamiltonian_in_field(cf, name, Bxyz_pcf))
-    field.diagonalize()
+    field.diagonalize(old=not banded)
     return np.asarray(field.eigenvaluesNoNorm), np.asarray(field.eigenvectors)[:, ::-1].T
