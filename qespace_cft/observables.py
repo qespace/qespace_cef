@@ -574,6 +574,9 @@ def cross_section_crystal(
     ndarray of float, shape [N] + [M] + (2J+1, 2J+1)
         :math:`w_{if}` at ``[..., i, f]``, in barn sr⁻¹ per ion. NaN, without
         a warning, where :math:`\varepsilon_{if} > E_i` (as v1).
+        To sum the weights of an energy window, use ``np.nansum`` or a mask
+        on ``ion.excitation_energies``: the NaN entries are excitations the
+        neutron can't make.
 
     Raises
     ------
@@ -647,6 +650,9 @@ def cross_section_powder(
         :math:`w_{if}` at ``[..., i, f]``, in barn sr⁻¹ per ion, the energies
         ``ion.excitation_energies``. NaN, without a warning, where
         :math:`\varepsilon_{if} > E_i` (as v1).
+        To sum the weights of an energy window, use ``np.nansum`` or a mask
+        on ``ion.excitation_energies``: the NaN entries are excitations the
+        neutron can't make.
 
     Raises
     ------
