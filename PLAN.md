@@ -6,76 +6,74 @@ The step being worked on now, in the form of CLAUDE.md 2.3. It borrows from
 tracking, not a rule (ADR-0004). Ideas for later are in
 [`ROADMAP.md`](ROADMAP.md).
 
-## Now: `feat/v2-thermal` (tries the drafts ADR-0010 to ADR-0013, CONV-0016)
+## Now: `feat/v2-neutron` (tries the drafts ADR-0011 and ADR-0012)
 
-**Goal.** `Ion.with_field` and the thermal observables of `qespace_cft`:
-`thermodynamics`, `magnetization` and `susceptibility`, each at the
-`Ion`'s field (draft ADR-0012). They try what the last branch could not:
-a core with axes, a named tuple, χ in a field (draft CONV-0016). The
-drafts are decided in code: where the code shows one of them unclear or
-wrong, the report says so as a proposal; ADR-0010 and ADR-0013 are
-accepted when this branch merges. Every result equals v1's (in a field,
-v1's at −B, AUDIT P21).
+**Goal.** The neutron observables of `qespace_cft`: `scattering_weights`,
+`cross_section_crystal` and `cross_section_powder`, at the `Ion`'s field.
+They try what the thermal branch could not: several conditions in one
+call (temperature with Q), settings (`E_incident`, `u2`), a core of
+`(2J+1, 2J+1, 3, 3)` with the quantity last (ADR-0011, rule 6), and
+spectra as weights only, their energies the `Ion`'s `excitation_energies`
+(ADR-0012). Where the code shows a draft unclear or wrong, the report says
+so as a proposal; ADR-0011 and ADR-0012 are accepted when this branch
+merges. Every result equals v1's (in a field, v1's at −B, AUDIT P21).
 
-**Steps.** Branch `feat/v2-thermal`, one commit each:
+**Steps.** Branch `feat/v2-neutron`, one commit each:
 
-1. `refactor: one check of the field for Ion and with_field`. The
-   constructor's checks of `Bxyz` (shape `(3,)` or `(N, 3)`, rows,
-   finite, not both values and field as rows) in one private function the
-   next step reuses. No change of behaviour: the tests of `Ion` pass
-   unchanged.
-2. `feat: Ion.with_field(Bxyz) (ADR-0010)`. A new `Ion` of the same
-   `ion_data` and `parameters` in the field `Bxyz`, through the same check
-   as the constructor. Tests: equal to `Ion(ion.ion_data, ion.parameters,
-   Bxyz)` bit for bit, for `(3,)` and `(N, 3)`; the old `Ion` unchanged;
-   sets and fields as rows raise as in the constructor; the stack of
-   `StevensOperators` shared.
-3. `feat: thermodynamics(ion, temperature) as a named tuple (ADR-0012)`.
-   `partition_function`, `internal_energy`, `free_energy`, `entropy`,
-   `heat_capacity` (ADR-0013, rule 6), core `()`, units of CONV-0003 (meV,
-   k_B), the zero of CONV-0014: U and F measured from it, S and C
-   independent of it. Tests: two-level and free-ion limits; S → k_B ln g
-   of the ground level as T → 0 and → ln(2J+1) as T → ∞; F = U − TS;
-   S and C unchanged by `B00`; equal to v1's; shapes of ADR-0011.
-4. `feat: magnetization(ion, temperature) (CONV-0006)`. The thermal moment
-   in μB per ion, core `(3,)`. Tests: the free ion gives the Brillouin
-   function; M along a large field → gJ J; equal to −(v1's at −B); the
-   thermodynamic identity `M = −∂F/∂B` by a central difference with
-   `with_field`; shapes of ADR-0011.
-5. `feat: susceptibility(ion, temperature) (CONV-0016)`. χ in μB/T per
-   ion, core `(3, 3)`, at the `Ion`'s field. Tests: every test of
-   CONV-0016's Consequences, named `test_conv_0016_*`; at B = 0 equal to
-   v1's (CONV-0013); the central difference of `magnetization` with
-   `with_field` at B ≠ 0.
-6. `docs: describe the thermal observables`: `ARCHITECTURE.md`,
+1. `docs: point to ADR-0010 and ADR-0013`. The docstrings, comments and
+   tests of `qespace_cft` and `tests/cft`, and `ARCHITECTURE.md`, cite the
+   accepted ADR-0010 and ADR-0013 where they cite the superseded ADR-0005
+   and ADR-0006; the rule numbers of ADR-0006 are those of ADR-0013. No
+   change of behaviour.
+2. `feat: scattering_weights(ion, temperature) (CONV-0007)`. The weights
+   `p_i <i|J_α|f><f|J_β|i>` of S^{αβ}, complex and Hermitian in (α, β),
+   `[N] + [M] + (2J+1, 2J+1, 3, 3)`, `[..., i, f, α, β]` the transition
+   from i to f; the energies are `ion.excitation_energies` (CONV-0014).
+   The product of matrix elements is computed once: `_pair_products` of
+   `susceptibility` becomes the real part of it. Tests: the CONV-0007 tests
+   on S (detailed balance, the sum rule J(J+1)); Hermitian in (α, β);
+   equal to v1's `scattering_function` at −B, transposed to the new layout;
+   `susceptibility` unchanged; shapes of ADR-0011.
+3. `feat: cross_section_crystal(ion, temperature, Qxyz, E_incident, u2)
+   (CONV-0007)`. Conditions temperature (K) and `Qxyz` (Å⁻¹, local frame,
+   CONV-0004), one value or rows of the same M; settings `E_incident`
+   (meV) and `u2` (Å²), one value each. Result `[N] + [M] + (2J+1, 2J+1)`
+   in barn sr⁻¹ per ion. Where `E_f − E_i` exceeds `E_incident`, as v1:
+   NaN without a warning; the report proposes whether to keep it. Tests:
+   equal to v1's at −B; the full projector against the diagonal for Q
+   along an axis; rows of temperature and Q paired, of different lengths
+   a `ValueError`; a setting given as rows a `ValueError`.
+4. `feat: cross_section_powder(ion, temperature, Qnorm, E_incident, u2)
+   (CONV-0007)`. The projector averaged to `(2/3) δ_αβ`, `Qnorm` in Å⁻¹.
+   Tests: equal to v1's at −B; equal to `cross_section_crystal` averaged
+   over Q directions (the CONV-0007 test).
+5. `docs: describe the neutron observables`: `ARCHITECTURE.md`,
    `CHANGELOG.md`.
 
-**Files.** `qespace_cft/__init__.py`, `qespace_cft/ion.py`,
-`qespace_cft/observables.py`, `tests/cft/test_ion.py`,
+**Files.** `qespace_cft/__init__.py`, `qespace_cft/observables.py`,
+`qespace_cft/*.py` and `tests/cft/*.py` for step 1 only,
 `tests/cft/test_observables.py`, `tests/cft/test_logging.py`,
 `ARCHITECTURE.md`, `CHANGELOG.md`.
 
-**Risks.** The partition function of unshifted energies (CONV-0014)
-overflows at low T for a large spread; ln Z, U, F, S and C must not. If
-returning Z itself is a problem, the report says so as a proposal.
+**Risks.** Memory: `[N] + [M] + (2J+1, 2J+1, 3, 3)` complex is 2·9·(2J+1)²
+floats per data point; the docstring says it, as for χ. Whether
+`E_incident` and `u2` are settings or conditions is the observables'
+design (ADR-0012); the plan takes them as settings, and the report says if
+a use needs them as rows.
 
-**The report** gives, besides the numbers, findings on the drafts ADR-0010
-to ADR-0013 and CONV-0016, as proposals.
+**The report** gives, besides the numbers, findings on the drafts ADR-0011
+and ADR-0012, as proposals.
 
-**Not in this step.** `magnetization_exchange` (a mean field needs its
-own CONV); the neutron observables; v1.
+**Not in this step.** Polarised cross sections; v1; CONV-0016's
+acceptance (the maintainer's check of Eq. 2.1.18).
 
 **Tests.** pytest (the count on `main`, plus the new ones), doctests of
 both packages, ruff on `qespace_cft` and `tests`. No nox.
 
-## After that: the rest of `refactor/api-v2`
+## After that
 
-Each a branch of its own, each green, each checked against v1 (eigenvectors
-transposed, review M1):
-
-1. **Neutron observables:** `scattering_weights` and the cross sections in
-   ADR-0011's shapes (CONV-0007, CONV-0014); then ADR-0011 and ADR-0012
-   are accepted.
+1. **A grand audit** of the package as it stands, with the maintainer:
+   what v2 holds, what is left of AUDIT.md, NAMING.md and ROADMAP.md.
 2. **Release 2.0:** remove `qespace_cef/`, the repository renamed
    `qespace_cft` by you, a migration guide, a pinned release (review L4).
 
