@@ -1140,6 +1140,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "furo" },
+    { name = "matplotlib" },
     { name = "nox" },
     { name = "pycrystalfield" },
     { name = "pytest" },
@@ -1157,6 +1158,7 @@ requires-dist = [{ name = "numpy", specifier = ">=1.26" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "furo", specifier = ">=2025.12.19" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "nox", specifier = ">=2026.10.20" },
     { name = "pycrystalfield", git = "https://github.com/asche1/PyCrystalField?rev=de5abbf" },
     { name = "pytest", specifier = ">=9.0.2" },
