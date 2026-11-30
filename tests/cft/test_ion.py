@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.Ion`` in its crystal field and a field, with an axis N (ADR-0010, ADR-0011).
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0010). v1's Zeeman term
+v1 (``qespace_cef``) is imported only to compare. v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
 compared with v1 at -B.
 """
@@ -200,7 +200,7 @@ def test_index_required_for_an_axis_of_one(values, Bxyz):
     )
 
 
-# --- rows describe themselves (C1, draft ADR-0010) ------------------------------------
+# --- rows describe themselves (C1, ADR-0010) ------------------------------------
 
 
 def _set_rows_and_field_rows(n_rows=4):

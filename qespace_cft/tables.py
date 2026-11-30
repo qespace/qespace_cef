@@ -1,7 +1,7 @@
 """Private lookup tables of qespace_cft: the free ions and the point groups.
 
 Ported from v1 (``qespace_cef.ion``, ``qespace_cef.data_containers``,
-``CEFpars.allowed_Bpars``) with the same values (ADR-0010). Not API: the
+``CEFpars.allowed_Bpars``) with the same values. Not API: the
 public classes read them (ADR-0013, ``tables``: private lookups).
 
 Known problems (AUDIT.md): P14, the values of the ion table have no source

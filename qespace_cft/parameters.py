@@ -1,4 +1,4 @@
-r"""The parameters of the crystal field (ADR-0010: v1's ``CEFpars``)."""
+r"""The parameters of the crystal field (v1's ``CEFpars``)."""
 
 import numbers
 import warnings

@@ -1,4 +1,4 @@
-r"""The data of a free rare-earth ion (ADR-0010: v1's ``Ion``)."""
+r"""The data of a free rare-earth ion (v1's ``Ion``)."""
 
 from types import MappingProxyType
 

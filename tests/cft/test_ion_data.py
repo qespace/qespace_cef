@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.IonData``: every ion equal to v1's ``Ion``, immutability.
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0010).
+v1 (``qespace_cef``) is imported only to compare.
 """
 
 import numpy as np

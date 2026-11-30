@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): the thermal observables.
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0010). v1's Zeeman term
+v1 (``qespace_cef``) is imported only to compare. v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
 compared with v1 at -B.
 """

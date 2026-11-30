@@ -1,4 +1,4 @@
-"""Tests of the package ``qespace_cft`` itself (ADR-0010, ADR-0013 rule 10)."""
+"""Tests of the package ``qespace_cft`` itself (ADR-0013, rule 10)."""
 
 import ast
 import pathlib
@@ -10,7 +10,7 @@ PACKAGE = pathlib.Path(cft.__file__).parent
 
 
 def test_version_is_that_of_the_distribution():
-    """qespace_cft and qespace_cef are one distribution with one version (ADR-0010)."""
+    """qespace_cft and qespace_cef are one distribution with one version."""
     assert cft.__version__ == qespace_cef.__version__
 
 
@@ -21,7 +21,7 @@ def test_public_names_are_listed():
 
 
 def test_no_import_of_qespace_cef():
-    """qespace_cft imports nothing from qespace_cef, which goes at 2.0 (ADR-0010)."""
+    """qespace_cft imports nothing from qespace_cef, which goes at 2.0."""
     for path in PACKAGE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):

@@ -49,7 +49,7 @@ def test_constants_from_codata_2022(name, expected):
     ],
 )
 def test_constants_equal_v1(name, v1_name):
-    """Every constant equals v1's, bit for bit (ADR-0010: v2 is checked against v1)."""
+    """Every constant equals v1's, bit for bit."""
     assert getattr(C, name) == getattr(v1, v1_name)
 
 
