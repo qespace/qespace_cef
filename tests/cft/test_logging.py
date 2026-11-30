@@ -268,7 +268,9 @@ def test_boltzmann_population_logs_once_per_call(log_level, caplog, n_sets, temp
     assert _ion_messages(caplog) == []  # the Ion was solved before: nothing again
 
 
-@pytest.mark.parametrize("observable", ["thermodynamics", "magnetization", "susceptibility"])
+@pytest.mark.parametrize(
+    "observable", ["thermodynamics", "magnetization", "susceptibility", "scattering_weights"]
+)
 def test_thermal_observables_log_once_per_call(log_level, caplog, observable):
     """One line per call, as boltzmann_population's (ADR-0009); no time."""
     ion = _ion(12)
@@ -279,3 +281,14 @@ def test_thermal_observables_log_once_per_call(log_level, caplog, observable):
         f"{observable}: 12 Hamiltonians, 30 rows; temperature 30 rows"
     ]
     assert _ion_messages(caplog) == []
+
+
+def test_cross_section_crystal_logs_its_conditions(log_level, caplog):
+    """One line per call naming how each condition was read (ADR-0009)."""
+    ion = _ion(12)
+    ion.Jxyz
+    log_level("DEBUG")
+    cft.cross_section_crystal(ion, 10.0, np.ones((30, 3)), 50.0)
+    assert _messages(caplog, "observables") == [
+        "cross_section_crystal: 12 Hamiltonians, 30 rows; temperature one value, Qxyz 30 rows"
+    ]

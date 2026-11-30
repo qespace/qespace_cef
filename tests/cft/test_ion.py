@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.Ion`` in its crystal field and a field, with an axis N (ADR-0010, ADR-0011).
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
+v1 (``qespace_cef``) is imported only to compare. v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
 compared with v1 at -B.
 """
@@ -200,7 +200,7 @@ def test_index_required_for_an_axis_of_one(values, Bxyz):
     )
 
 
-# --- rows describe themselves (C1, draft ADR-0010) ------------------------------------
+# --- rows describe themselves (C1, ADR-0010) ------------------------------------
 
 
 def _set_rows_and_field_rows(n_rows=4):
@@ -401,7 +401,7 @@ def test_eigensystem_cached():
 
 
 def test_jxyz_is_built_only_when_read():
-    """Reading energies does not build Jxyz (ADR-0005), observed by memory, without private names.
+    """Reading energies does not build Jxyz (ADR-0010), observed by memory, without private names.
 
     Ho3+ on 2000 points: Jxyz takes 2000 x 3 x 17^2 x 16 B = 27.7 MB, H and the
     eigenvectors 9.2 MB each. Reading energies keeps H, U and E (about 18.5 MB),

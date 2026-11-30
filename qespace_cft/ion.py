@@ -1,4 +1,4 @@
-r"""The ion in its crystal field and a magnetic field (ADR-0005: v1's ``CEFion``)."""
+r"""The ion in its crystal field and a magnetic field (v1's ``CEFion``)."""
 
 import time
 

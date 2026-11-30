@@ -12,5 +12,5 @@ def test_conv_0015_defaults():
 
 
 def test_log_level_default_and_public():
-    """log_level is public (ADR-0006, rule 10) and None by default (ADR-0009)."""
+    """log_level is public (ADR-0013, rule 10) and None by default (ADR-0009)."""
     assert "log_level" in config.__all__ and config.log_level is None

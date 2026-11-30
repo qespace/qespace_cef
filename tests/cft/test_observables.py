@@ -1,9 +1,11 @@
 """Tests of ``qespace_cft.observables`` (ADR-0011, ADR-0012): the thermal observables.
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005). v1's Zeeman term
+v1 (``qespace_cef``) is imported only to compare. v1's Zeeman term
 has the opposite sign of CONV-0006 (AUDIT P21), so v2 in a field B is
 compared with v1 at -B.
 """
+
+import warnings
 
 import numpy as np
 import pytest
@@ -666,3 +668,333 @@ def test_pair_weights_curie_inside_a_level():
                     expected = (p[n] - p[m]) / (E[m] - E[n])
                 assert W[j, n, m] == pytest.approx(expected, rel=1e-12, abs=1e-300)
         assert np.array_equal(W[j], W[j].T)
+
+
+# --- scattering_weights (CONV-0007, CONV-0014) --------------------------------------------
+
+
+def _level_blocks(E):
+    """Slices of the levels of ascending E (CONV-0015, by the package's own rule)."""
+    from qespace_cft.ion import _levels
+
+    return _levels(E)
+
+
+def _summed_by_levels(W, E):
+    """W [i, f, a, b] summed over the states of each pair of levels: (L, L, 3, 3)."""
+    blocks = _level_blocks(E)
+    return np.array([[W[si, sf].sum(axis=(0, 1)) for sf in blocks] for si in blocks])
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_detailed_balance(name, pars, Bxyz):
+    """W_fi^ab = e^(-eps_if / k_B T) W_if^ba, eps_if = E_f - E_i, for every pair (CONV-0007)."""
+    ion = _ion(name, pars, Bxyz)
+    T = np.array([2.0, 50.0])
+    W = cft.scattering_weights(ion, T)  # (2, 2J+1, 2J+1, 3, 3)
+    eps = ion.excitation_energies
+    for j, kT in enumerate(K_B * T):
+        swapped = np.swapaxes(W[j], 0, 1)  # [i, f, a, b] holds W[f, i, a, b] = W_fi^ab
+        expected = np.exp(-eps / kT)[:, :, None, None] * np.swapaxes(W[j], 2, 3)
+        assert np.abs(swapped - expected).max() <= 1e-12 * np.abs(W[j]).max()
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0), (0.0, 30.0, 0.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_sum_rule(name, pars, Bxyz):
+    """sum_if sum_a W_if^aa = J(J+1) at every temperature and field (CONV-0007, CONV-0014)."""
+    ion = _ion(name, pars, Bxyz)
+    J = ion.ion_data.J
+    W = cft.scattering_weights(ion, TEMPERATURES)
+    total = np.einsum("tifaa->t", W)
+    assert np.allclose(total, J * (J + 1), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_scattering_weights_hermitian_and_positive_in_alpha_beta(name, pars):
+    W = cft.scattering_weights(_ion(name, pars, (0.3, -0.5, 2.0)), 10.0)
+    assert np.array_equal(W, np.conj(np.swapaxes(W, -1, -2)))
+    assert np.linalg.eigvalsh(W).min() >= -1e-12 * np.abs(W).max()
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_scattering_weights_equal_v1_at_minus_B(name, pars, Bxyz):
+    """Equal to v1's scattering_function at -B (P21), its entries k = (i, f) reshaped to
+    [i, f, a, b], summed over each pair of levels (single entries inside a level depend on
+    the basis, CONV-0014); to 1e-10 of the largest weight. The energies equal v1's too."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    for T in [2.0, 50.0]:
+        eps_v1, W_v1 = v1.scattering_function(_v1(name, pars, -np.asarray(Bxyz)), T)
+        W_v1 = W_v1.reshape(dim, dim, 3, 3)
+        assert np.allclose(
+            eps_v1.reshape(dim, dim),
+            ion.excitation_energies,
+            rtol=0,
+            atol=1e-12 * max(np.ptp(ion.energies), 1.0),
+        )
+        W = cft.scattering_weights(ion, T)
+        mine, theirs = _summed_by_levels(W, ion.energies), _summed_by_levels(W_v1, ion.energies)
+        assert np.abs(mine - theirs).max() <= 1e-10 * np.abs(W).max()
+
+
+def test_scattering_weights_summed_unchanged_by_a_rotation_inside_a_level():
+    """Kramers doublets at B = 0 and a field of 1e-13 T, which turns the basis inside them:
+    the summed weights of each pair of levels are unchanged, to 1e-9 (CONV-0014)."""
+    ion = _ion(*CASES[0])
+    turned = ion.with_field((1e-13, 0.0, 0.0))
+    assert np.abs(turned.eigenvectors - ion.eigenvectors).max() > 1e-3  # the basis turned
+    a = _summed_by_levels(cft.scattering_weights(ion, 5.0), ion.energies)
+    b = _summed_by_levels(cft.scattering_weights(turned, 5.0), ion.energies)
+    assert np.abs(a - b).max() <= 1e-9 * np.abs(a).max()
+
+
+def test_susceptibility_uses_the_real_part_of_the_scattering_products():
+    """_pair_products is the real part of the one product of matrix elements."""
+    from qespace_cft.observables import _matrix_element_products, _pair_products
+
+    ion = _ion(*CASES[2], FIELDS)
+    assert np.array_equal(_pair_products(ion), _matrix_element_products(ion).real)
+
+
+def test_scattering_weights_shapes():
+    """[N] + [M] + (2J+1, 2J+1, 3, 3) (ADR-0011, rules 4 and 6), Ho3+ (17 states)."""
+    name, pars = CASES[2]
+    cases = [
+        (_ion(name, pars), 5.0, (17, 17, 3, 3)),
+        (_ion(name, pars), [5.0], (1, 17, 17, 3, 3)),
+        (_ion(name, pars, n_sets=4), [5.0, 10.0, 20.0], (4, 3, 17, 17, 3, 3)),
+        (_ion(name, pars, np.zeros((6, 3))), 5.0, (6, 17, 17, 3, 3)),
+    ]
+    for ion, T, shape in cases:
+        W = cft.scattering_weights(ion, T)
+        assert W.shape == shape and W.dtype == complex
+
+
+@pytest.mark.parametrize("temperature", [0.0, np.nan, [[1.0]], []])
+def test_scattering_weights_bad_temperature_raises(temperature):
+    with pytest.raises(ValueError):
+        cft.scattering_weights(_ion(*CASES[0]), temperature)
+    with pytest.raises(TypeError):
+        cft.scattering_weights("Ce", 10.0)
+
+
+# --- cross_section_crystal (CONV-0007) -------------------------------------------------------
+
+Q_ROWS = [(1.0, 0.0, 0.0), (0.3, -1.2, 2.0), (0.0, 0.0, 4.0)]  # 1/A, local frame
+E_INCIDENT = 30.0  # meV, test value
+
+
+def _blocks_summed(w, E):
+    """w [i, f] summed over each pair of levels of E (CONV-0015): (L, L); NaN kept."""
+    blocks = _level_blocks(E)
+    return np.array([[w[si, sf].sum() for sf in blocks] for si in blocks])
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_cross_section_crystal_equals_v1_at_minus_B(name, pars, Bxyz):
+    """3 rows of temperature and Q, paired; E_incident 30 and 3 meV, u2 0.01 A^2: equal to
+    v1's at -B (P21), reshaped to [i, f] and summed over each pair of levels, to 1e-10 of the
+    largest weight; NaN at the same pairs."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    T = [2.0, 10.0, 50.0]
+    for E_incident in [30.0, 3.0]:
+        w = cft.cross_section_crystal(ion, T, Q_ROWS, E_incident, u2=0.01)
+        assert w.shape == (3, dim, dim)
+        for k in range(3):
+            _, old = v1.cross_section_crystal(
+                _v1(name, pars, -np.asarray(Bxyz)), T[k], Q_ROWS[k], E_incident, u2=0.01
+            )
+            old = old.reshape(dim, dim)
+            assert np.array_equal(np.isnan(w[k]), np.isnan(old))
+            mine, theirs = _blocks_summed(w[k], ion.energies), _blocks_summed(old, ion.energies)
+            finite = np.isfinite(theirs)
+            assert np.array_equal(finite, np.isfinite(mine))
+            scale = np.nanmax(np.abs(old))
+            assert np.abs(mine[finite] - theirs[finite]).max() <= 1e-10 * scale
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_projector_along_an_axis(name, pars, axis):
+    """Q along axis c: the full projector (delta_ab - Q_a Q_b) gives the sum of the two
+    diagonal weights W^aa, a != c, times the prefactor of CONV-0007 written out here."""
+    ion = _ion(name, pars, (0.3, -0.5, 2.0))
+    Qnorm, T, u2 = 2.5, 10.0, 0.02  # 1/A, K, A^2
+    Q = np.zeros(3)
+    Q[axis] = Qnorm
+    w = cft.cross_section_crystal(ion, T, Q, E_INCIDENT, u2)
+    W = cft.scattering_weights(ion, T)
+    others = [a for a in range(3) if a != axis]
+    diagonal = (W[..., others[0], others[0]] + W[..., others[1], others[1]]).real
+    data = ion.ion_data
+    ratio = 1 - ion.excitation_energies / E_INCIDENT
+    kf_ki = np.sqrt(np.where(ratio >= 0, ratio, np.nan))
+    prefactor = (
+        cft.constants.gamma_r0_sq
+        * (data.gJ / 2 * data.form_factor(Qnorm)) ** 2
+        * np.exp(-(Qnorm**2) * u2 / 3)
+    )
+    expected = prefactor * kf_ki * diagonal
+    assert np.array_equal(np.isnan(w), np.isnan(expected))
+    finite = np.isfinite(w)
+    assert np.allclose(w[finite], expected[finite], rtol=1e-12, atol=1e-12 * np.nanmax(w))
+
+
+def test_cross_section_crystal_rows_are_paired():
+    """Row k of temperature and of Qxyz is data point k (ADR-0011, rule 3): equal to the
+    single calls; one value of temperature with rows of Q repeats it."""
+    ion = _ion(*CASES[0], n_sets=2)
+    T = [2.0, 10.0, 50.0]
+    w = cft.cross_section_crystal(ion, T, Q_ROWS, E_INCIDENT)
+    assert w.shape == (2, 3, 6, 6)
+    for k in range(3):
+        one = cft.cross_section_crystal(ion, T[k], Q_ROWS[k], E_INCIDENT)
+        assert np.allclose(w[:, k], one, rtol=1e-14, atol=0, equal_nan=True)
+    w_T = cft.cross_section_crystal(ion, 10.0, Q_ROWS, E_INCIDENT)
+    for k in range(3):
+        one = cft.cross_section_crystal(ion, 10.0, Q_ROWS[k], E_INCIDENT)
+        assert np.allclose(w_T[:, k], one, rtol=1e-14, atol=0, equal_nan=True)
+    w_Q = cft.cross_section_crystal(ion, T, Q_ROWS[1], E_INCIDENT)
+    assert w_Q.shape == (2, 3, 6, 6)
+
+
+def test_cross_section_crystal_shapes():
+    """ADR-0011's table: 200 rows of each for Ho3+ give (200, 17, 17); one each (17, 17)."""
+    ion = _ion(*CASES[2])
+    T = np.linspace(2, 20, 200)
+    Q = np.outer(np.linspace(0.5, 3, 200), [0.0, 0.6, 0.8])
+    assert cft.cross_section_crystal(ion, T, Q, E_INCIDENT).shape == (200, 17, 17)
+    assert cft.cross_section_crystal(ion, 5.0, (0, 0, 1), E_INCIDENT).shape == (17, 17)
+    assert cft.cross_section_crystal(ion, [5.0], (0, 0, 1), E_INCIDENT).shape == (1, 17, 17)
+
+
+def test_cross_section_crystal_nan_beyond_the_incident_energy_without_warning():
+    """Q133, as v1: NaN where E_f - E_i > E_incident, and no warning."""
+    ion = _ion(*CASES[0])  # Ce3+, excitations up to ~ 8 meV
+    E_incident = 3.0  # meV
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        w = cft.cross_section_crystal(ion, 10.0, (0, 0, 1), E_incident)
+    assert np.array_equal(np.isnan(w), ion.excitation_energies > E_incident)
+    assert np.isnan(w).any() and np.isfinite(w).any()
+
+
+@pytest.mark.parametrize(
+    ("temperature", "Qxyz"),
+    [
+        ([2.0, 5.0, 10.0], np.ones((5, 3))),
+        (10.0, np.zeros((0, 3))),
+        (10.0, (0.0, 0.0, 0.0)),
+        (10.0, [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+        (10.0, (1.0, 0.0)),
+        (10.0, (np.nan, 0.0, 1.0)),
+        (10.0, np.ones((2, 2, 3))),
+        (0.0, (0.0, 0.0, 1.0)),
+    ],
+)
+def test_cross_section_crystal_bad_conditions_raise(temperature, Qxyz):
+    """Rows of different lengths, no rows, Q zero or not (3,)/(M, 3), not finite; T <= 0."""
+    with pytest.raises(ValueError):
+        cft.cross_section_crystal(_ion(*CASES[0]), temperature, Qxyz, E_INCIDENT)
+
+
+@pytest.mark.parametrize(
+    ("E_incident", "u2"),
+    [
+        ([30.0, 40.0], 0.0),
+        (30.0, [0.0, 0.01]),
+        (0.0, 0.0),
+        (-5.0, 0.0),
+        (np.inf, 0.0),
+        (30.0, -0.1),
+    ],
+)
+def test_cross_section_crystal_bad_settings_raise(E_incident, u2):
+    """A setting is one value (ADR-0011, rule 1, Q134): rows raise; E_incident > 0, u2 >= 0."""
+    with pytest.raises(ValueError):
+        cft.cross_section_crystal(_ion(*CASES[0]), 10.0, (0, 0, 1), E_incident, u2)
+
+
+# --- cross_section_powder (CONV-0007) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_cross_section_powder_equals_v1_at_minus_B(name, pars, Bxyz):
+    """3 paired rows of temperature and |Q|, E_incident 30 and 3 meV, u2 0.01 A^2: equal to
+    v1's at -B, summed over each pair of levels, to 1e-10 of the largest weight; NaN alike."""
+    ion = _ion(name, pars, Bxyz)
+    dim = len(ion.energies)
+    T, Qnorm = [2.0, 10.0, 50.0], [0.5, 1.7, 4.0]
+    for E_incident in [30.0, 3.0]:
+        w = cft.cross_section_powder(ion, T, Qnorm, E_incident, u2=0.01)
+        assert w.shape == (3, dim, dim)
+        for k in range(3):
+            _, old = v1.cross_section_powder(
+                _v1(name, pars, -np.asarray(Bxyz)), T[k], Qnorm[k], E_incident, u2=0.01
+            )
+            old = old.reshape(dim, dim)
+            assert np.array_equal(np.isnan(w[k]), np.isnan(old))
+            mine, theirs = _blocks_summed(w[k], ion.energies), _blocks_summed(old, ion.energies)
+            finite = np.isfinite(theirs)
+            scale = np.nanmax(np.abs(old))
+            assert np.abs(mine[finite] - theirs[finite]).max() <= 1e-10 * scale
+
+
+def _icosahedron():
+    """The 12 vertices of an icosahedron, unit vectors: their sum of q_a q_b is 4 delta_ab."""
+    g = (1 + 5**0.5) / 2
+    v = [(0, s1, s2 * g) for s1 in (1, -1) for s2 in (1, -1)]
+    v = v + [(b, c, a) for a, b, c in v] + [(c, a, b) for a, b, c in v]
+    v = np.array(v, dtype=float)
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+@pytest.mark.parametrize("Bxyz", [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0)])
+@pytest.mark.parametrize(("name", "pars"), CASES)
+def test_conv_0007_powder_is_the_crystal_averaged_over_directions(name, pars, Bxyz):
+    """The powder equals cross_section_crystal averaged over the 12 directions of an
+    icosahedron, whose second moment is isotropic: <Q_a Q_b> = delta_ab / 3 exactly."""
+    directions = _icosahedron()
+    assert np.allclose(directions.T @ directions / 12, np.eye(3) / 3, rtol=0, atol=1e-15)
+    ion = _ion(name, pars, Bxyz)
+    Qnorm, T = 1.7, 10.0
+    crystal = cft.cross_section_crystal(ion, T, Qnorm * directions, E_INCIDENT, 0.01)
+    powder = cft.cross_section_powder(ion, T, Qnorm, E_INCIDENT, 0.01)
+    average = crystal.mean(axis=0)
+    assert np.array_equal(np.isnan(average), np.isnan(powder))
+    finite = np.isfinite(powder)
+    assert np.allclose(average[finite], powder[finite], rtol=0, atol=1e-12 * np.nanmax(powder))
+
+
+def test_cross_section_powder_shapes_and_rows():
+    """ADR-0011: (17, 17) for one each, (M, 17, 17) for rows; 3 temperatures against 5 |Q|
+    raise (the table's example); a single |Q| of zero is allowed (F(0) = 1)."""
+    ion = _ion(*CASES[2])
+    assert cft.cross_section_powder(ion, 5.0, 1.0, E_INCIDENT).shape == (17, 17)
+    assert cft.cross_section_powder(ion, [2.0, 5.0], 1.0, E_INCIDENT).shape == (2, 17, 17)
+    assert cft.cross_section_powder(ion, 5.0, [0.0, 1.0, 2.0], E_INCIDENT).shape == (3, 17, 17)
+    with pytest.raises(ValueError, match="same length"):
+        cft.cross_section_powder(ion, [2.0, 5.0, 10.0], np.linspace(0.5, 3, 5), E_INCIDENT)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "Qnorm", "E_incident", "u2"),
+    [
+        (10.0, -1.0, 30.0, 0.0),
+        (10.0, [1.0, np.nan], 30.0, 0.0),
+        (10.0, [], 30.0, 0.0),
+        (10.0, [[1.0]], 30.0, 0.0),
+        (10.0, 1.0, [30.0], 0.0),
+        (10.0, 1.0, 30.0, [0.0]),
+        (-1.0, 1.0, 30.0, 0.0),
+    ],
+)
+def test_cross_section_powder_bad_input_raises(temperature, Qnorm, E_incident, u2):
+    with pytest.raises(ValueError):
+        cft.cross_section_powder(_ion(*CASES[0]), temperature, Qnorm, E_incident, u2)

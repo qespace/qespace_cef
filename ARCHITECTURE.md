@@ -5,7 +5,7 @@ How the package is built today (version 1.3.0). Known problems are in
 describes the code as it is and is updated with every change that moves a
 module, a name or a convention (CLAUDE.md, section 7).
 
-One distribution, `qespace_cef`, holds two packages (ADR-0005): v1,
+One distribution, `qespace_cef`, holds two packages (ADR-0010): v1,
 `qespace_cef/`, described in the sections below, and v2, `qespace_cft/`,
 built next to it and described in the last section. `qespace_cft` imports
 nothing from `qespace_cef`, which is removed at 2.0.
@@ -156,13 +156,16 @@ the Sphinx build. `AUDIT.md`, `PLAN.md` and `ROADMAP.md` track the work.
 
 ## qespace_cft (v2, in progress)
 
-The v2 package (ADR-0005), used as `import qespace_cft as cft`, with the
-names of ADR-0006 and ADR-0013 and the layout of ADR-0007 and ADR-0011
-(the drafts ADR-0010 to ADR-0013 are implemented by `feat/v2-tables`).
+The v2 package (ADR-0010), used as `import qespace_cft as cft`, with the
+names of ADR-0013 and the layout of ADR-0007 and ADR-0011
+(ADR-0010 and ADR-0013 accepted; the drafts ADR-0011 and ADR-0012 tried
+by the observables).
 Built branch by branch (`PLAN.md`); so far the operators, the inputs, the
 `Ion` in its crystal field and a field, and the thermal observables,
 `boltzmann_population`, `thermodynamics`, `magnetization` and
-`susceptibility`, each at the `Ion`'s field (ADR-0012). The parameter values or the field may have rows
+`susceptibility`, and the neutron observables, `scattering_weights`,
+`cross_section_crystal` and `cross_section_powder`, each at the `Ion`'s
+field (ADR-0012). The parameter values or the field may have rows
 (ADR-0010), one of the two, which give the `Ion` an axis N: every array of
 an `Ion` is `[N] + core`, every observable's result `[N] + [M] + core`, M
 the rows of its conditions (ADR-0011). Every value equals v1's, checked by its tests,
@@ -171,18 +174,18 @@ except the Zeeman sign, which v2 takes from CONV-0006 and v1 doesn't
 
 | Module | Contents | Depends on |
 |---|---|---|
-| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters`, the classes `IonData`, `CrystalFieldParameters`, `Ion`, `StevensOperators` and the functions `boltzmann_population`, `thermodynamics`, `magnetization` and `susceptibility` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
-| `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0006, rule 9) | – |
+| `__init__.py` | Imports `config`, `constants`, `operators`, `parameters`, the classes `IonData`, `CrystalFieldParameters`, `Ion`, `StevensOperators` and the functions `boltzmann_population`, `thermodynamics`, `magnetization`, `susceptibility`, `scattering_weights`, `cross_section_crystal` and `cross_section_powder` explicitly and lists them in `__all__`; `__version__` read from the distribution, still `qespace_cef` | all below |
+| `constants.py` | CODATA 2022, cited: `mu_B` (meV/T), `k_B` (meV/K), `invcm2meV`, `gamma_n`, `r0` (m), `gamma_r0_sq` ((γr₀)² in barn); the SI values private (ADR-0013, rule 9) | – |
 | `config.py` | `rtol = 1e-10` and `E_floor = 1` meV of CONV-0015, and `log_level = None` (which messages leave the package: `None` none, a level name or number that level and above), read at call time | – |
 | `_logging.py` | Private (draft ADR-0009, on trial): `get_logger(name)` gives each module its logger with the gate, a filter reading `config.log_level` at every message (`ValueError` for an invalid value); the package's handler on the `qespace_cft` logger (at `DEBUG`), printing `module \| level \| message` on the current stderr only while the root logger has no handler, so it steps back once the user or pytest has configured logging | `config` |
 | `operators.py` | `J_x`, `J_y`, `J_z`, `J_p`, `J_m` (CONV-0005), and `StevensOperators(J)`, one instance per J (ADR-0010): `J`; `ops[l, m]`, O_lm for l = 0 ... 6, m = −l ... l, m < 0 the sine type (CONV-0001), from a private table of one function per (l, m), built once, read-only; `stack(indices)`, (K, 2J+1, 2J+1) complex, built once per tuple of indices, read-only; `ValueError` for any other index (a list, a number, (7, 0)) or a J that is not a non-negative multiple of ½ | numpy |
-| `tables.py` | Private (ADR-0006): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
+| `tables.py` | Private (ADR-0013): `_IONS` (J, gJ, Stevens factors, form-factor coefficients of the ten ions; P13, P14), `_POINT_GROUPS` (v1's 31 rows), `_ALLOWED` (allowed (l, m) per Schoenflies symbol, McPhase's table as v1's; H6), `_ion(name)`, `_point_group(name)` | – |
 | `ion_data.py` | `IonData(name)` (v1 `Ion`): `name`, `J`, `gJ`, `alpha`, `beta`, `gamma`, `form_factor_coefficients` (read-only), `form_factor(Qnorm)` (dipole, v1's formula); immutable; `ValueError` for an unknown ion | `tables`, numpy |
 | `parameters.py` | `CrystalFieldParameters(indices, values, notation='stevens', units='meV', point_group='C1')` (v1 `CEFpars`), `units` the unit of the given values, stored in meV (no `units` attribute, ADR-0013), a table of sets (ADR-0010): `indices`, K distinct `(l, m)` checked once (an odd rank warns); `values`, one set `(K,)` or N sets `(N, K)`, read-only, in meV; `notation`; `point_group` (Schoenflies); `with_values(values)`, the same indices with new values in meV; immutable. `allowed(point_group)`, the allowed (l, m). Logs once per table (`DEBUG`) | `_logging`, `constants`, `operators`, `tables`, numpy |
 | `ion.py` | `Ion(ion_data, parameters, Bxyz=(0, 0, 0))` (v1 `CEFion`), the field in T `(3,)` or `(N, 3)`, immutable (ADR-0010); at most one of values and field has rows, which give the axis N, both → `ValueError`, as are rows of length 0; `values` (K,) or (N, K) and `Bxyz` (3,) or (N, 3), the input given once a read-only view repeated along N; `repr` names the input with the rows and their count; `with_field(Bxyz)`, a new `Ion` of the same inputs in another field, through the constructor's check (`_checked_field`); each array `[N] + core`, computed on first access, cached, read-only: `hamiltonian` [N] + (2J+1, 2J+1), Σ B_lm O_lm, one BLAS product of the values with `StevensOperators(J).stack`, plus the Zeeman term gJ μB J·B for each field (CONV-0006); `energies`, `eigenvectors` (kets as columns, CONV-0002), from one batched `eigh` of H minus its mean; `excitation_energies` [..., i, f] = E_f − E_i (CONV-0014); `Jxyz` = U† J U, built only when read; `magnetic_moment` −gJ⟨n\|J\|n⟩; `basis_labels`; `get_degeneracies(index)` and `summary(index, ...)` for one Hamiltonian, grouped by the private `_level_index` (the level of each state, [N] + (2J+1,), CONV-0015), which `susceptibility` uses too; `summary` led by the row's values and field, `index` required whenever the axis N is there (CONV-0015, CONV-0011, ADR-0011, ADR-0013). `DEBUG` once per first computation, counting the axis N; the first solve timed | `_logging`, `config`, `constants`, `ion_data`, `operators`, `parameters`, numpy |
-| `observables.py` | The observables, functions of an `Ion` and conditions (ADR-0012). `_read_conditions`, the rule of ADR-0011: each condition one value or rows, all rows of one length, else `ValueError`. `boltzmann_population(ion, temperature)`: temperature in K, one value or `(M,)`, finite and positive; the population of each state, [N] + [M] + (2J+1,), memory N × M × (2J+1). `thermodynamics(ion, temperature)`: a named tuple `Thermodynamics` of `partition_function`, `internal_energy` (meV), `free_energy` (meV), `entropy` (k_B), `heat_capacity` (k_B), each [N] + [M], from the energies above the ground state, so all but Z stay finite (Z may be `inf`). `magnetization(ion, temperature)`: Σ p_n μ_n in μB, [N] + [M] + (3,) (CONV-0006). `susceptibility(ion, temperature)`: dM/dB in μB/T, [N] + [M] + (3, 3), the formula of the draft CONV-0016 from three private helpers: `_pair_weights` (W_nm: Curie for n ≠ m of one level, van Vleck with `expm1`), `_pair_products` (Re⟨n\|J_α\|m⟩⟨m\|J_β\|n⟩, [N] + (2J+1, 2J+1, 3, 3)), contracted by one `einsum`, and `_fluctuation` (the Curie terms n = m and the term in ⟨J⟩ as one covariance). The thermal functions share `_thermal` (checks, populations, the log line), and its `rows(x, core)` adds the axis M to an Ion array. `DEBUG` once per call: the axis N, rows, how each condition was read; not timed | `_logging`, `constants`, `ion`, numpy |
+| `observables.py` | The observables, functions of an `Ion` and conditions (ADR-0012). `_read_conditions`, the rule of ADR-0011: each condition one value or rows, all rows of one length, else `ValueError`. `boltzmann_population(ion, temperature)`: temperature in K, one value or `(M,)`, finite and positive; the population of each state, [N] + [M] + (2J+1,), memory N × M × (2J+1). `thermodynamics(ion, temperature)`: a named tuple `Thermodynamics` of `partition_function`, `internal_energy` (meV), `free_energy` (meV), `entropy` (k_B), `heat_capacity` (k_B), each [N] + [M], from the energies above the ground state, so all but Z stay finite (Z may be `inf`). `magnetization(ion, temperature)`: Σ p_n μ_n in μB, [N] + [M] + (3,) (CONV-0006). `susceptibility(ion, temperature)`: dM/dB in μB/T, [N] + [M] + (3, 3), the formula of the draft CONV-0016 from three private helpers: `_pair_weights` (W_nm: Curie for n ≠ m of one level, van Vleck with `expm1`), `_pair_products` (Re⟨n\|J_α\|m⟩⟨m\|J_β\|n⟩, [N] + (2J+1, 2J+1, 3, 3)), contracted by one `einsum`, and `_fluctuation` (the Curie terms n = m and the term in ⟨J⟩ as one covariance). The thermal functions share `_thermal` (checks, populations, the log line), and its `rows(x, core)` adds the axis M to an Ion array; `_thermal` reads the other conditions of a call with the temperature, a single temperature repeated over the rows. `scattering_weights(ion, temperature)`: p_i⟨i\|J_α\|f⟩⟨f\|J_β\|i⟩, complex, [N] + [M] + (2J+1, 2J+1, 3, 3), `[..., i, f, α, β]` the excitation i → f, its energies `ion.excitation_energies` (CONV-0007, CONV-0014); the products of matrix elements come from one private function, `_matrix_element_products`, whose real part is `_pair_products`. `cross_section_crystal(ion, temperature, Qxyz, E_incident, u2=0)` and `cross_section_powder(ion, temperature, Qnorm, E_incident, u2=0)`: barn sr⁻¹ per ion, [N] + [M] + (2J+1, 2J+1); conditions temperature and `Qxyz` (Å⁻¹, local frame) or `Qnorm`, paired by rows; settings `E_incident` (meV) and `u2` (Å²), one value each (`_setting`); NaN without a warning where E_f − E_i > `E_incident`, as v1; one kernel, `_cross_section`, for a projector (δ − Q̂Q̂, or ⅔δ for the powder). `DEBUG` once per call: the axis N, rows, how each condition was read; not timed | `_logging`, `constants`, `ion`, numpy |
 
-Each module lists its public names in `__all__` (ADR-0006, rule 10).
+Each module lists its public names in `__all__` (ADR-0013, rule 10).
 
 ```
 tests/cft/
@@ -229,7 +232,13 @@ tests/cft/
                         magnetization: Brillouin, a large field, −(v1's at
                         −B), μB M = −∂F/∂B; susceptibility: the tests of
                         CONV-0016 (test_conv_0016_*), v1's at B = 0, the
-                        difference of magnetization in a field; shapes
+                        difference of magnetization in a field; shapes;
+                        scattering_weights: detailed balance, the sum rule,
+                        Hermitian, v1's at −B summed over pairs of levels;
+                        the cross sections: v1's at −B, the projector along
+                        an axis, the powder as the crystal averaged over
+                        directions, rows paired, settings one value, NaN
+                        above E_incident without a warning
   test_logging.py       the trial of ADR-0009: log_level None lets no
                         message out (stderr, caplog, a user's handler); a
                         level name or number lets that level and above

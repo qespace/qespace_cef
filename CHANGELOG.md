@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- `qespace_cft` gets the neutron observables, each at the `Ion`'s field
+  (drafts ADR-0011 and ADR-0012): `scattering_weights(ion, temperature)`,
+  the weights of each excitation i -> f, complex, core
+  `(2J+1, 2J+1, 3, 3)`; `cross_section_crystal(ion, temperature, Qxyz,
+  E_incident, u2=0)` and `cross_section_powder(ion, temperature, Qnorm,
+  E_incident, u2=0)`, in barn sr⁻¹ per ion, core `(2J+1, 2J+1)`, rows of
+  temperature and Q paired. Their energies are `ion.excitation_energies`.
+  All equal v1's at −B (AUDIT P21), v1's flat entries k = (i, f) reshaped
+  to `[i, f]`; NaN above `E_incident` as in v1.
 - `qespace_cft` gets `Ion.with_field(Bxyz)` and the thermal observables,
   each at the `Ion`'s field (drafts ADR-0010 to ADR-0013):
   `thermodynamics(ion, temperature)`, a named tuple of

@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.tables``, the private lookups: every entry equal to v1's.
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005).
+v1 (``qespace_cef``) is imported only to compare.
 """
 
 import pytest

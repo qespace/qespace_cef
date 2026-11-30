@@ -1,4 +1,4 @@
-"""Tests of the package ``qespace_cft`` itself (ADR-0005, ADR-0006 rule 10)."""
+"""Tests of the package ``qespace_cft`` itself (ADR-0013, rule 10)."""
 
 import ast
 import pathlib
@@ -10,18 +10,18 @@ PACKAGE = pathlib.Path(cft.__file__).parent
 
 
 def test_version_is_that_of_the_distribution():
-    """qespace_cft and qespace_cef are one distribution with one version (ADR-0005)."""
+    """qespace_cft and qespace_cef are one distribution with one version."""
     assert cft.__version__ == qespace_cef.__version__
 
 
 def test_public_names_are_listed():
-    """The package lists its public names in __all__, and each exists (ADR-0006, rule 10)."""
+    """The package lists its public names in __all__, and each exists (ADR-0013, rule 10)."""
     assert isinstance(cft.__all__, list)
     assert all(hasattr(cft, name) for name in cft.__all__)
 
 
 def test_no_import_of_qespace_cef():
-    """qespace_cft imports nothing from qespace_cef, which goes at 2.0 (ADR-0005)."""
+    """qespace_cft imports nothing from qespace_cef, which goes at 2.0."""
     for path in PACKAGE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
@@ -34,7 +34,7 @@ def test_no_import_of_qespace_cef():
 
 
 def test_no_star_imports():
-    """Nothing in qespace_cft uses import * (ADR-0006, rule 10)."""
+    """Nothing in qespace_cft uses import * (ADR-0013, rule 10)."""
     for path in PACKAGE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom):

@@ -2,7 +2,7 @@
 
 The expected values come from the formulas of CONV-0005 written here. v1
 (``qespace_cef.cefmatrices``) is imported only to compare: v2's matrices
-must equal v1's bit for bit (ADR-0005).
+must equal v1's bit for bit.
 """
 
 import math
@@ -125,7 +125,7 @@ V1_NAMES = {J_x: v1.J_x, J_y: v1.J_y, J_z: v1.J_z, J_p: v1.J_plus, J_m: v1.J_min
 
 @pytest.mark.parametrize("J", J_VALUES)
 def test_j_matrices_equal_v1(J):
-    """Each of the five J matrices equals v1's bit for bit, with its dtype (ADR-0005)."""
+    """Each of the five J matrices equals v1's bit for bit, with its dtype."""
     for v2_func, v1_func in V1_NAMES.items():
         a, b = v2_func(J), v1_func(J)
         assert a.dtype == b.dtype and np.array_equal(a, b), v2_func.__name__
@@ -165,7 +165,7 @@ def test_conv_0001_operators(J):
 
 @pytest.mark.parametrize("J", J_VALUES)
 def test_stevens_operators_equal_v1(J):
-    """Every implemented operator equals v1's StevensBase bit for bit, dtype included (ADR-0005)."""
+    """Every implemented operator equals v1's StevensBase bit for bit, dtype included."""
     ops = v1.StevensBase(J)
     different = []
     for l, m in ALL_LM:  # noqa: E741

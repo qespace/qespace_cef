@@ -18,7 +18,15 @@ from . import constants as C
 from ._logging import get_logger
 from .ion import Ion, _level_index
 
-__all__ = ["boltzmann_population", "thermodynamics", "magnetization", "susceptibility"]
+__all__ = [
+    "boltzmann_population",
+    "thermodynamics",
+    "magnetization",
+    "susceptibility",
+    "scattering_weights",
+    "cross_section_crystal",
+    "cross_section_powder",
+]
 
 _log = get_logger(__name__)  # ADR-0009: DEBUG once per call
 
@@ -124,7 +132,8 @@ class _Thermal(NamedTuple):
     kT: np.ndarray  # [M] + (1,), meV, so that it broadcasts against the states
     z: np.ndarray  # [N] + [M], sum of exp(-dE/kT) >= 1
     p: np.ndarray  # [N] + [M] + (2J+1,), the populations
-    M: int | None  # the rows of temperature, None for one value
+    M: int | None  # the rows of the conditions, None if each is one value
+    conditions: dict | None = None  # the other conditions, one value or M rows each
 
     def rows(self, x: np.ndarray, core: int) -> np.ndarray:
         """An Ion array ``[N] + core`` as ``[N] + [1] + core`` if the call has rows M.
@@ -140,27 +149,35 @@ def _with_rows(x: np.ndarray, M: int | None, core: int) -> np.ndarray:
     return x if M is None else np.expand_dims(x, axis=-core - 1)
 
 
-def _thermal(ion: Ion, temperature: ArrayLike, name: str) -> _Thermal:
-    """Check ion and temperature, compute the populations, log the call once (ADR-0009)."""
+def _thermal(ion: Ion, temperature: ArrayLike, name: str, **conditions) -> _Thermal:
+    """Check ion and conditions, compute the populations, log the call once (ADR-0009).
+
+    ``conditions`` are further conditions ``name=(value, core)`` of the call,
+    read with the temperature by the rule of ADR-0011 (one value or rows,
+    all rows of one length M). A temperature of one value in a call with
+    rows is repeated M times, so the populations have the axis M.
+    """
     if not isinstance(ion, Ion):
         raise TypeError(f"ion must be an Ion, got {type(ion).__name__}.")
-    arrays, M, read = _read_conditions(temperature=(temperature, ()))
-    T = arrays["temperature"]
+    arrays, M, read = _read_conditions(temperature=(temperature, ()), **conditions)
+    T = arrays.pop("temperature")
     if np.any(T <= 0):
         raise ValueError(f"temperature must be positive, in K; got {temperature!r}.")
+    if M is not None:
+        T = np.broadcast_to(T, (M,))
     E = _with_rows(ion.energies, M, core=1)  # [N] + [1] + (2J+1,), ascending
     kT = C.k_B * T[..., np.newaxis]  # [M] + (1,), meV
     dE = E - E[..., :1]  # >= 0: no exponential overflows, the ground state gives 1
     weights = np.exp(-dE / kT)  # [N] + [M] + (2J+1,)
     z = weights.sum(axis=-1)
     _log.debug(
-        "%s: %s, %s; temperature %s",
+        "%s: %s, %s; %s",
         name,
         _axis_text(ion),
         "no rows" if M is None else f"{M} rows",
-        read["temperature"],
+        ", ".join(f"{condition} {how}" for condition, how in read.items()),
     )
-    return _Thermal(E, dE, kT, z, weights / z[..., np.newaxis], M)
+    return _Thermal(E, dE, kT, z, weights / z[..., np.newaxis], M, arrays)
 
 
 class _Thermodynamics(NamedTuple):
@@ -409,12 +426,85 @@ def _pair_weights(ion: Ion, thermal: _Thermal) -> np.ndarray:
 def _pair_products(ion: Ion) -> np.ndarray:
     r""":math:`\mathrm{Re}\,\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle` of CONV-0016.
 
+    The real part of :func:`_matrix_element_products`, shape
+    [N] + (2J+1, 2J+1, 3, 3).
+    """
+    return _matrix_element_products(ion).real
+
+
+def _matrix_element_products(ion: Ion) -> np.ndarray:
+    r""":math:`\langle n|J_\alpha|m\rangle\langle m|J_\beta|n\rangle`, complex.
+
     Shape [N] + (2J+1, 2J+1, 3, 3), the pair (n, m) first and the 3x3 matrix
     last (ADR-0011, rule 6), from ``ion.Jxyz``: for Hermitian J_β,
-    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`.
+    :math:`\langle m|J_\beta|n\rangle = \langle n|J_\beta|m\rangle^*`. Hermitian
+    in (α, β). The one product behind the scattering weights and, as its
+    real part, the susceptibility.
     """
     J = ion.Jxyz  # [N] + (3, 2J+1, 2J+1), <n|J_a|m>
-    return np.einsum("...anm,...bnm->...nmab", J, J.conj()).real
+    return np.einsum("...anm,...bnm->...nmab", J, J.conj())
+
+
+def scattering_weights(ion: Ion, temperature: ArrayLike) -> NDArray[np.complex128]:
+    r"""The scattering weights of each excitation i -> f at the Ion's field (CONV-0007).
+
+    .. math::
+
+        S^{\alpha\beta}(\hbar\omega) = \sum_{i,f} W_{if}^{\alpha\beta}\,
+            \delta(\hbar\omega - \varepsilon_{if}), \qquad
+        W_{if}^{\alpha\beta} = p_i \langle i|\hat{J}_\alpha|f\rangle
+            \langle f|\hat{J}_\beta|i\rangle,
+
+    the populations :math:`p_i` of :func:`boltzmann_population`, one entry
+    per ordered pair of eigenstates (i, f), elastic ones included. The
+    energies are the Ion's: ``ion.excitation_energies[..., i, f]`` =
+    :math:`\varepsilon_{if} = E_f - E_i` (CONV-0014), positive for neutron
+    energy loss; spectra return their weights only (ADR-0012). No neutron
+    factor: see :func:`cross_section_crystal` and
+    :func:`cross_section_powder`. Inside a degenerate level single entries
+    depend on the basis; only sums over the entries at one energy are
+    meaningful (CONV-0014).
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive; one value or
+        M rows.
+
+    Returns
+    -------
+    ndarray of complex, shape [N] + [M] + (2J+1, 2J+1, 3, 3)
+        :math:`W_{if}^{\alpha\beta}` at ``[..., i, f, α, β]``, dimensionless,
+        α and β in the local frame (CONV-0004). Hermitian and positive
+        semi-definite in (α, β); :math:`\sum_{i,f} \sum_\alpha
+        W_{if}^{\alpha\alpha} = J(J+1)`. 18 (2J+1)^2 floats per Hamiltonian
+        and temperature: 1000 of Ho3+ take 42 MB.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If ``temperature`` is not one value or ``(M,)``, has no rows, is not
+        finite, or not positive (ADR-0011, rule 5).
+
+    Examples
+    --------
+    The free Ce3+ ion at zero field: the sum rule J(J+1) = 35/4.
+
+    >>> import numpy as np
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([], []))
+    >>> W = cft.scattering_weights(ion, 10.0)
+    >>> W.shape, round(float(np.einsum("ifaa->", W).real), 12)
+    ((6, 6, 3, 3), 8.75)
+    """
+    thermal = _thermal(ion, temperature, "scattering_weights")
+    products = thermal.rows(_matrix_element_products(ion), core=4)
+    p_i = thermal.p[..., :, np.newaxis, np.newaxis, np.newaxis]  # [N] + [M] + (2J+1, 1, 1, 1)
+    return p_i * products
 
 
 def _fluctuation(ion: Ion, thermal: _Thermal) -> np.ndarray:
@@ -435,6 +525,196 @@ def _fluctuation(ion: Ion, thermal: _Thermal) -> np.ndarray:
     deviation = diagonal - mean_J[..., np.newaxis]  # [N] + [M] + (3, 2J+1)
     kT = thermal.kT[..., np.newaxis]  # [M] + (1, 1), meV
     return np.einsum("...n,...an,...bn->...ab", thermal.p, deviation, deviation) / kT
+
+
+def cross_section_crystal(
+    ion: Ion,
+    temperature: ArrayLike,
+    Qxyz: ArrayLike,
+    E_incident: float,
+    u2: float = 0.0,
+) -> NDArray[np.float64]:
+    r"""The magnetic neutron cross section of one ion in a single crystal (CONV-0007).
+
+    As excitations, :math:`d^2\sigma/d\Omega dE = \sum_{i,f} w_{if}\,
+    \delta(\hbar\omega - \varepsilon_{if})`, with the scattering weights
+    :math:`W_{if}` of :func:`scattering_weights` and
+
+    .. math::
+
+        w_{if} = (\gamma r_0)^2 \, \sqrt{1 - \varepsilon_{if}/E_i}\,
+              [\tfrac{1}{2} g_J F(|Q|)]^2 e^{-|Q|^2 \langle u^2 \rangle / 3}
+              \sum_{\alpha\beta} (\delta_{\alpha\beta} - \hat{Q}_\alpha \hat{Q}_\beta)
+              W_{if}^{\alpha\beta},
+
+    :math:`k_f/k_i = \sqrt{1 - \varepsilon_{if}/E_i}` at fixed incident
+    energy, F the dipole form factor (``ion.ion_data.form_factor``) and
+    :math:`(\gamma r_0)^2` = ``constants.gamma_r0_sq``. The energies are the
+    Ion's, ``ion.excitation_energies[..., i, f]`` (CONV-0014, ADR-0012);
+    the sum of the weights in an energy window is dσ/dΩ of that window.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive.
+    Qxyz : array_like of float, shape (3,) or (M, 3)
+        Condition: the momentum transfer in Å⁻¹ in the local frame of the J
+        operators (CONV-0004), not zero. Rows of temperature and Qxyz are
+        paired: row k of each is data point k (ADR-0011, rule 3).
+    E_incident : float
+        Setting: the incident neutron energy in meV, one positive value.
+    u2 : float, optional
+        Setting: the mean-square displacement :math:`\langle u^2 \rangle` in
+        Å², one value >= 0, in the Debye-Waller factor. Default 0.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (2J+1, 2J+1)
+        :math:`w_{if}` at ``[..., i, f]``, in barn sr⁻¹ per ion. NaN, without
+        a warning, where :math:`\varepsilon_{if} > E_i` (as v1).
+        To sum the weights of an energy window, use ``np.nansum`` or a mask
+        on ``ion.excitation_energies``: the NaN entries are excitations the
+        neutron can't make.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        If a condition is not one value or rows, rows have different lengths
+        or none, a value is not finite, a temperature not positive or a Q
+        zero (ADR-0011, rule 5); if ``E_incident`` or ``u2`` is not one
+        finite value, ``E_incident`` not positive or ``u2`` negative.
+
+    Examples
+    --------
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [0.5]))
+    >>> cft.cross_section_crystal(ion, [2.0, 5.0], [[1, 0, 0], [0, 0, 2]], 50.0).shape
+    (2, 6, 6)
+    """
+    E_incident, u2 = _setting("E_incident", E_incident, "meV"), _setting("u2", u2, "A^2")
+    if E_incident <= 0:
+        raise ValueError(f"E_incident must be positive, in meV; got {E_incident!r}.")
+    if u2 < 0:
+        raise ValueError(f"u2 must be >= 0, in A^2; got {u2!r}.")
+    thermal = _thermal(ion, temperature, "cross_section_crystal", Qxyz=(Qxyz, (3,)))
+    Q = thermal.conditions["Qxyz"]  # (3,) or (M, 3), 1/A
+    Qnorm = np.linalg.norm(Q, axis=-1)
+    if np.any(Qnorm == 0):
+        raise ValueError("Qxyz must not be zero: its direction sets the projector.")
+    Q_hat = Q / Qnorm[..., np.newaxis]
+    projector = np.eye(3) - Q_hat[..., :, np.newaxis] * Q_hat[..., np.newaxis, :]  # [M] + (3, 3)
+    return _cross_section(ion, thermal, Qnorm, projector, E_incident, u2)
+
+
+def cross_section_powder(
+    ion: Ion,
+    temperature: ArrayLike,
+    Qnorm: ArrayLike,
+    E_incident: float,
+    u2: float = 0.0,
+) -> NDArray[np.float64]:
+    r"""The magnetic neutron cross section of one ion in a powder (CONV-0007).
+
+    As :func:`cross_section_crystal`, with the projector averaged over the
+    directions of Q, :math:`\langle \delta_{\alpha\beta} - \hat{Q}_\alpha
+    \hat{Q}_\beta \rangle = \tfrac{2}{3} \delta_{\alpha\beta}`:
+
+    .. math::
+
+        w_{if} = (\gamma r_0)^2 \, \sqrt{1 - \varepsilon_{if}/E_i}\,
+              [\tfrac{1}{2} g_J F(|Q|)]^2 e^{-|Q|^2 \langle u^2 \rangle / 3}
+              \tfrac{2}{3} \sum_\alpha W_{if}^{\alpha\alpha}.
+
+    Parameters
+    ----------
+    ion : Ion
+        The ion, in its crystal field and field, with or without the axis N.
+    temperature : float or array_like of float, shape (M,)
+        Condition: the temperature in K, finite and positive.
+    Qnorm : float or array_like of float, shape (M,)
+        Condition: the length of the momentum transfer in Å⁻¹, finite and
+        >= 0. Rows of temperature and Qnorm are paired (ADR-0011, rule 3).
+    E_incident : float
+        Setting: the incident neutron energy in meV, one positive value.
+    u2 : float, optional
+        Setting: the mean-square displacement in Å², one value >= 0.
+        Default 0.
+
+    Returns
+    -------
+    ndarray of float, shape [N] + [M] + (2J+1, 2J+1)
+        :math:`w_{if}` at ``[..., i, f]``, in barn sr⁻¹ per ion, the energies
+        ``ion.excitation_energies``. NaN, without a warning, where
+        :math:`\varepsilon_{if} > E_i` (as v1).
+        To sum the weights of an energy window, use ``np.nansum`` or a mask
+        on ``ion.excitation_energies``: the NaN entries are excitations the
+        neutron can't make.
+
+    Raises
+    ------
+    TypeError
+        If ``ion`` is not an Ion.
+    ValueError
+        As :func:`cross_section_crystal`, with ``Qnorm`` negative in place of
+        a Q of zero.
+
+    Examples
+    --------
+    >>> import qespace_cft as cft
+    >>> ion = cft.Ion(cft.IonData("Ce"), cft.CrystalFieldParameters([(2, 0)], [0.5]))
+    >>> cft.cross_section_powder(ion, 5.0, [0.5, 1.0, 2.0], 50.0).shape
+    (3, 6, 6)
+    """
+    E_incident, u2 = _setting("E_incident", E_incident, "meV"), _setting("u2", u2, "A^2")
+    if E_incident <= 0:
+        raise ValueError(f"E_incident must be positive, in meV; got {E_incident!r}.")
+    if u2 < 0:
+        raise ValueError(f"u2 must be >= 0, in A^2; got {u2!r}.")
+    thermal = _thermal(ion, temperature, "cross_section_powder", Qnorm=(Qnorm, ()))
+    Qnorm = thermal.conditions["Qnorm"]  # () or (M,), 1/A
+    if np.any(Qnorm < 0):
+        raise ValueError("Qnorm must be >= 0, in 1/A.")
+    return _cross_section(ion, thermal, Qnorm, 2 / 3 * np.eye(3), E_incident, u2)
+
+
+def _setting(name: str, value, unit: str) -> float:
+    """A setting as one finite float (ADR-0011, rule 1); ValueError for rows or non-finite."""
+    array = np.asarray(value, dtype=float)
+    if array.ndim != 0:
+        raise ValueError(f"{name} is a setting: one value in {unit}, not rows; got {array.shape}.")
+    if not np.isfinite(array):
+        raise ValueError(f"{name} must be finite, in {unit}.")
+    return float(array)
+
+
+def _cross_section(
+    ion: Ion,
+    thermal: _Thermal,
+    Qnorm: np.ndarray,
+    projector: np.ndarray,
+    E_incident: float,
+    u2: float,
+) -> np.ndarray:
+    r"""The cross-section weights of CONV-0007 for a projector, [N] + [M] + (2J+1, 2J+1).
+
+    ``Qnorm`` is ``()`` or ``(M,)`` in Å⁻¹, ``projector`` ``(3, 3)`` or
+    ``(M, 3, 3)``, real and symmetric: contracted with the real part of the
+    products of matrix elements, as the imaginary part is antisymmetric in
+    (α, β). NaN where :math:`\varepsilon_{if} > E_i`.
+    """
+    products = thermal.rows(_pair_products(ion), core=4)  # [N] + [1] + (2J+1, 2J+1, 3, 3)
+    # The leading axes broadcast: [N] + [1] of the products against [M] of the projector.
+    projected = np.einsum("...ifab,...ab->...if", products, projector)  # [N] + [M] + (2J+1, 2J+1)
+    p_i = thermal.p[..., :, np.newaxis]  # [N] + [M] + (2J+1, 1)
+    ratio = 1 - thermal.rows(ion.excitation_energies, core=2) / E_incident
+    kf_ki = np.sqrt(np.where(ratio >= 0, ratio, np.nan))  # NaN where the neutron can't lose it
+    form = (ion.ion_data.gJ / 2) ** 2 * np.asarray(ion.ion_data.form_factor(Qnorm)) ** 2
+    prefactor = C.gamma_r0_sq * form * np.exp(-(Qnorm**2) * u2 / 3)  # [M], barn
+    return prefactor[..., np.newaxis, np.newaxis] * kf_ki * p_i * projected
 
 
 def _axis_text(ion: Ion) -> str:
