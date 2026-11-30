@@ -22,13 +22,19 @@ an ADR or a CONV); **docs** = the documentation is missing or wrong;
   `cross_section_powder`; `constants`, `config`.
 - **Decided:** ADR-0004 and ADR-0009 to ADR-0013; CONV-0001 to CONV-0007,
   CONV-0011, CONV-0013 to CONV-0015 accepted; CONV-0016 a draft (section 4).
-- **Checked:** pytest 1757 passed, 20 xfailed (v1's known problems);
+- **Checked:** pytest 1777 passed, 20 xfailed (v1's known problems);
   doctests of both packages; ruff on `qespace_cft` and `tests`. Every
   result of v2 equals v1's (in a field, v1's at −B), to `config.rtol` or
   bit for bit.
-- **Against an independent code:** PyCrystalField (dev group, `de5abbf`)
-  gives the levels of NdPd5Al2, NdRhIn5 and LiHoF4 to 3·10⁻¹³ K and the
-  powder intensity ratio of CePdAl3 exactly (1.407).
+- **Against an independent code:** PyCrystalField (group `crosscheck`,
+  `de5abbf`; `tests/crosscheck/`, 208 tests, merged in `22dcffa`): for the
+  ten ions with random parameter sets, the energies to 2·10⁻¹⁵ of their
+  spread, the level projectors, ln Z, C and M to 10⁻¹², χ to 10⁻⁹, the
+  transition intensities and the powder spectrum to 10⁻¹², after the
+  convention differences named in `tests/crosscheck/_pcf.py`. A frozen copy
+  (`tests/data/`) is checked by the default suite without PyCrystalField.
+  The examples: the levels of NdPd5Al2, NdRhIn5 and LiHoF4 to 3·10⁻¹³ K,
+  the powder intensity ratio of CePdAl3 exactly (1.407).
 - **Not checked:** `nox` (numpy 1 and 2) on v2; the Sphinx pages; a
   single-crystal cross section against an independent code.
 
@@ -68,6 +74,7 @@ Each script states its reference, status and `OPEN:` points.
 | D4 | docs | Nothing says how the local frame relates to the crystal axes in the plane; `allowed()` says only "z along the main symmetry axis" (CONV-0004: the crystal frame later) | Say it in the docstrings now; the crystal frame with qespace's crystallography |
 | D5 | rule | References to superseded ADRs: `ion.py` (`eigenvectors`, ADR-0007), `ion_data.py` (ADR-0008), `tests/cft/test_ion_data.py` (ADR-0008, twice) | Point to ADR-0011 and ADR-0012 |
 | D6 | suggestion | No unit mK for parameters; no line shape for excitations (CONV-0014 leaves it to the user) | Leave, or add with D2 |
+| D7 | docs (v1) | v1's `ARCHITECTURE.md` (Operators) and the strict `xfail` in `tests/test_cefmatrices.py` say PyCrystalField's O_l^m have the opposite sign for l + m odd. That holds for the copy in `tests/reference/pycrystalfield.py` (run: exactly opposite for 16 operators), not for PyCrystalField at `de5abbf`, which equals CONV-0001 for every (l, m) with its basis reversed (`tests/crosscheck/`) | Say it of the copy, or drop the copy; with the removal of v1 at 2.0 |
 
 ### 3.3 Code, dependencies and tests
 
@@ -76,15 +83,15 @@ Each script states its reference, status and `OPEN:` points.
 | A6 | suggestion | `StevensOperators` builds its 49 operators from hand-written formulas | Generate them from one closed formula later; keep the table as a test fixture |
 | A7 | suggestion | `point_group` is stored, not used; `allowed` has no relations between parameters | Decide what point-group support is (ROADMAP.md) |
 | A17 | rule | `ruff check .` fails: 21 errors, all in the maintainer's older scripts `examples/fit_cef_mock.py` and `examples/CePdAl3/CePdAl3-analysis*.py` (they use `mikibox`) | Exclude them from ruff, move them out of `examples/`, or update them to v2 |
-| A18 | bug | PyCrystalField at `de5abbf` doesn't import as installed: it needs `yaml`, which it doesn't declare | `uv add --dev pyyaml` (CLAUDE.md 4.2) |
 | T1 | rule | `nox` (numpy 1 and 2, CLAUDE.md 5.7) has not run on v2 | Run before 2.0 |
-| T2 | open | The cross sections are tested against v1 and PyCrystalField's powder only; no independent single-crystal check (P23) | Test the neutron observables further: an independent single-crystal calculation, the CePdAl3 maps |
+| T2 | open | No independent single-crystal cross section: PyCrystalField sums over the three components of J without the projector of a Q direction, so `cross_section_crystal` is tested against v1 and its own formula only (P23) | Another code or an analytic case with a Q direction; the CePdAl3 maps |
+| T3 | suggestion | `tests/cft/test_pycrystalfield_references.py` imports the private `_levels` (CLAUDE.md 6.2 prefers the public entry point, `get_degeneracies`); the crosscheck run prints 1142 of our own odd-rank warnings, from the parameter sets that include odd ranks on purpose | Use the public name; mark the warnings as expected in those tests |
 
 ## 4. Open decisions
 
 | ID | Question | Waits for |
 |---|---|---|
-| CONV-0016 | Its `OPEN:`: the term −⟨J_α⟩⟨J_β⟩/k_BT against Jensen and Mackintosh, Eq. (2.1.18) | the maintainer's check; then acceptance |
+| CONV-0016 | Its `OPEN:`: the term −⟨J_α⟩⟨J_β⟩/k_BT against Jensen and Mackintosh, Eq. (2.1.18). PyCrystalField's numerical dM/dB agrees with it to 10⁻⁹; with odd-rank parameters the term stays at B = 0 (now in the draft) | the maintainer's check; then acceptance |
 | C7 | The g-tensor: its definition from the ground doublet, what is returned, non-Kramers doublets | a draft CONV (P4, P17) |
 | Mean field | `magnetization_exchange` and a mean-field χ (D3) | a draft CONV |
 | Q140 | CePdAl3: is the parameters' z along a or c? The data fix y along b only | the maintainer |
@@ -99,7 +106,10 @@ Each script states its reference, status and `OPEN:` points.
    Decide where `qespace_cef/symbolic/` (the maintainer's experiments, A5)
    and v1's files without a use (A9) go.
 2. Replace the comparisons with v1 in `tests/cft/` by stored references or
-   PyCrystalField, before v1 is removed.
+   PyCrystalField, before v1 is removed. Started: the frozen references of
+   PyCrystalField in `tests/data/` (`22dcffa`) cover levels, eigenstates,
+   M, χ and powder intensities for four ions; the comparisons with v1 are
+   still there.
 3. The repository renamed `qespace_cft` (the maintainer); the distribution
    name and `__version__` follow.
 4. A migration guide from `NAMING.md`; D1.
