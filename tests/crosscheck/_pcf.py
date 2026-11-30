@@ -45,6 +45,14 @@ named here, with the CONV it touches and PyCrystalField's own definition:
     intensities and the perturbative susceptibility, sums of
     |<i|J_a|j>|^2, don't change under the conjugation; the magnetisation
     diagonalises H itself.
+11. ``susceptibilityPert`` (zero field, powder) divides p_j - p_i by
+    E_i - E_j for every pair i != j, the two states of a degenerate level
+    included: NaN where their energies are bit-equal, and a value up to
+    10 % off where they differ by rounding (the quotient cancels). Its
+    Curie term is that of the diagonal i = j only. Compared where no level
+    is degenerate. It is CONV-0013's formula, without the term in <J> of
+    the draft CONV-0016, which isn't zero at B = 0 if parameters of odd
+    rank are given.
 """
 
 import contextlib
@@ -68,6 +76,23 @@ R_PCF = 8.31432  # J/(K mol), Cp_from_CEF
 
 # The ten ions of IonData, by their names in PyCrystalField.
 IONS = {name: f"{name}3+" for name in ["Ce", "Pr", "Nd", "Sm", "Tb", "Dy", "Ho", "Er", "Tm", "Yb"]}
+KRAMERS = ["Ce", "Nd", "Sm", "Dy", "Er", "Yb"]
+
+# Every (l, m) both codes implement: l = 1 ... 4 and 6 (no rank 5 in PyCrystalField, and
+# O_0^0 differs, difference 2), m = -l ... l, m < 0 the sine type.
+COMMON_LM = [(l, m) for l in (1, 2, 3, 4, 6) for m in range(-l, l + 1)]  # noqa: E741
+EVEN_LM = [(l, m) for l, m in COMMON_LM if l % 2 == 0]  # noqa: E741
+SCALE = {1: 0.05, 2: 0.5, 3: 5e-3, 4: 5e-3, 6: 5e-5}  # meV, test values of each rank
+
+
+def random_sets(n_sets, indices=COMMON_LM, seed=20261130):
+    """n_sets random parameter sets for each of the ten ions, uniform in +-SCALE, in meV.
+
+    A fixed seed, so every run compares the same sets: {name: (n_sets, K)}.
+    """
+    rng = np.random.default_rng(seed)
+    scale = np.array([SCALE[l] for l, _ in indices])  # noqa: E741
+    return {name: rng.uniform(-1, 1, (n_sets, len(indices))) * scale for name in IONS}
 
 
 def field_ours(Bxyz_pcf):

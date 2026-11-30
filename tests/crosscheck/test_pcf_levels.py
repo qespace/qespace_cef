@@ -16,20 +16,9 @@ import qespace_cft as cft  # noqa: E402
 
 pytestmark = pytest.mark.crosscheck
 
-COMMON_LM = [(l, m) for l in (1, 2, 3, 4, 6) for m in range(-l, l + 1)]  # noqa: E741
-SCALE = {1: 0.05, 2: 0.5, 3: 5e-3, 4: 5e-3, 6: 5e-5}  # meV, test values of each rank
-N_SETS = 3  # per ion
+COMMON_LM, EVEN_LM = _pcf.COMMON_LM, _pcf.EVEN_LM
 FIELDS_PCF = [(0.0, 0.0, 0.0), (0.3, -0.5, 2.0), (0.0, 4.0, 0.0)]  # T, PyCrystalField's
-
-
-def _random_sets(seed=20261130):
-    """N_SETS sets of all 39 common (l, m) for each ion, uniform in +-SCALE, a fixed seed."""
-    rng = np.random.default_rng(seed)
-    scale = np.array([SCALE[l] for l, _ in COMMON_LM])  # noqa: E741
-    return {name: rng.uniform(-1, 1, (N_SETS, len(COMMON_LM))) * scale for name in _pcf.IONS}
-
-
-SETS = _random_sets()
+SETS = _pcf.random_sets(3)  # 3 sets of all 39 common (l, m) per ion
 
 
 def _level_projectors(energies, vectors, degeneracies):
@@ -76,10 +65,7 @@ def test_energies_and_level_projectors_equal(name, B_pcf):
         assert max(np.abs(a - b).max() for a, b in zip(mine, theirs)) <= 1e-8
 
 
-EVEN_LM = [(l, m) for l, m in COMMON_LM if l % 2 == 0]  # noqa: E741
-
-
-@pytest.mark.parametrize("name", ["Ce", "Nd", "Sm", "Dy", "Er", "Yb"])
+@pytest.mark.parametrize("name", _pcf.KRAMERS)
 def test_kramers_doublets_equal(name):
     """Kramers ions at zero field with the even ranks of the random sets (odd ranks are odd
     under time reversal and split the doublets): both codes give doublets only, and
