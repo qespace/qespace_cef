@@ -49,12 +49,12 @@ def test_constants_from_codata_2022(name, expected):
     ],
 )
 def test_constants_equal_v1(name, v1_name):
-    """Every constant equals v1's, bit for bit (ADR-0005: v2 is checked against v1)."""
+    """Every constant equals v1's, bit for bit (ADR-0010: v2 is checked against v1)."""
     assert getattr(C, name) == getattr(v1, v1_name)
 
 
 def test_public_names():
-    """The public names of ADR-0006; the SI values are private (rule 9)."""
+    """The public names of ADR-0013; the SI values are private (rule 9)."""
     assert C.__all__ == ["mu_B", "k_B", "invcm2meV", "gamma_n", "r0", "gamma_r0_sq"]
     assert all(
         name.startswith("_") or name in C.__all__ for name in vars(C) if not name.startswith("__")

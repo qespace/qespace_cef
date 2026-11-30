@@ -1,6 +1,6 @@
 """Tests of ``qespace_cft.CrystalFieldParameters`` (a table of sets, ADR-0010) and ``allowed``.
 
-v1 (``qespace_cef``) is imported only to compare (ADR-0005).
+v1 (``qespace_cef``) is imported only to compare (ADR-0010).
 """
 
 import warnings

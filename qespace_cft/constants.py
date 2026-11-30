@@ -8,7 +8,7 @@ Data 54, 033105 (2025). Values at
 https://physics.nist.gov/cuu/Constants/index.html, read on 2026-11-21.
 
 A physical constant is named after itself, a unit conversion after its units
-(ADR-0006, rule 9). The SI values are private; the public names are in the
+(ADR-0013, rule 9). The SI values are private; the public names are in the
 units of the package: meV, K, T, barn.
 """
 

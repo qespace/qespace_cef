@@ -1,6 +1,6 @@
 """qespace_cft: crystal-field theory of one rare-earth ion, version 2 of qespace_cef.
 
-Built next to the unchanged ``qespace_cef`` (ADR-0005), used as
+Built next to the unchanged ``qespace_cef`` (ADR-0010), used as
 ``import qespace_cft as cft``; ``qespace_cef`` is removed at 2.0. The
 package imports nothing from ``qespace_cef``.
 """
